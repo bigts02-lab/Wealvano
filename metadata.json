@@ -1,0 +1,6 @@
+{
+  "name": "WEALVANO CLOTHING",
+  "description": "Contemporary fashion and clothing for women, men, girls, and boys. Explore curated collections, editorial lookbooks, and modern wardrobe essentials.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

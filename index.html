@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WEALVANO CLOTHING — Contemporary Fashion</title>
+    <meta
+      name="description"
+      content="Contemporary fashion and clothing for women, men, girls, and boys. Explore clothing collections, seasonal lookbooks, and modern wardrobe essentials."
+    />
+    <meta property="og:title" content="WEALVANO CLOTHING — Contemporary Fashion" />
+    <meta
+      property="og:description"
+      content="Contemporary fashion and clothing for women, men, girls, and boys. Explore clothing collections, seasonal lookbooks, and modern wardrobe essentials."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0a'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%23ffffff' stroke-width='1.5'/%3E%3Cpath d='M7 9.5L11.8 22.5L16 12.2L20.2 22.5L25 9.5' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='square' stroke-linejoin='miter'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+  </head>
+  <body class="bg-white text-neutral-950 antialiased selection:bg-neutral-950 selection:text-white">
+    <div id="root">
+      <div
+        id="wealvano-boot-shell"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;background:#0a0a0a;color:#fafafa;font-family:Georgia,serif;text-align:center;"
+      >
+        <div style="letter-spacing:0.28em;font-size:22px;text-transform:uppercase;margin-bottom:12px;">
+          WEALVANO
+        </div>
+        <p
+          id="wealvano-boot-status"
+          style="font-family:system-ui,-apple-system,sans-serif;font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#a3a3a3;margin:0;"
+        >
+          Loading Storefront
+        </p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        window.__WEALVANO_MOUNTED__ = false;
+        function showBootFallback(reason) {
+          if (window.__WEALVANO_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          var safeReason = String(reason || 'Unable to load storefront modules.')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0a0a0a;color:#fafafa;font-family:system-ui,-apple-system,sans-serif;text-align:center;">' +
+            '<div style="max-width:440px;width:100%;border:1px solid #262626;padding:32px;background:#111;">' +
+            '<p style="letter-spacing:0.26em;font-size:12px;text-transform:uppercase;color:#a3a3a3;margin:0 0 12px;">WEALVANO CLOTHING</p>' +
+            '<h1 style="font-family:Georgia,serif;font-size:26px;font-weight:400;margin:0 0 12px;">Storefront Failed to Load</h1>' +
+            '<p style="font-size:13px;line-height:1.6;color:#d4d4d4;margin:0 0 18px;">' + safeReason + '</p>' +
+            '<button type="button" onclick="window.location.reload()" style="padding:12px 24px;background:#fff;color:#0a0a0a;border:0;font-size:11px;letter-spacing:0.2em;text-transform:uppercase;cursor:pointer;">Reload Page</button>' +
+            '</div></div>';
+        }
+        window.addEventListener('error', function (event) {
+          if (window.__WEALVANO_MOUNTED__) return;
+          var target = event && event.target;
+          if (target && target.tagName === 'SCRIPT') {
+            showBootFallback('Failed to load script: ' + (target.getAttribute('src') || 'main module'));
+          } else if (event && event.message) {
+            showBootFallback(event.message);
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function (event) {
+          if (window.__WEALVANO_MOUNTED__) return;
+          var msg = event && event.reason && (event.reason.message || String(event.reason));
+          if (msg) showBootFallback(msg);
+        });
+        window.setTimeout(function () {
+          if (!window.__WEALVANO_MOUNTED__) {
+            showBootFallback('The storefront took too long to initialize. Please reload or open the app in a fresh browser tab.');
+          }
+        }, 12000);
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
