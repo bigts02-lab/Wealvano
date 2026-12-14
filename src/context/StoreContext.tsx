@@ -43,8 +43,18 @@ import {
   normalizeAuthEmail,
   OperationType,
 } from '../firebase';
-import { DEFAULT_PRODUCTS, DEFAULT_PROMO_BANNERS, DEFAULT_SITE_SETTINGS } from '../data/catalogSeed';
-import { calculateSubtotal, isProductVisibleToShopper } from '../utils/commerce';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_PRODUCTS,
+  DEFAULT_PROMO_BANNERS,
+  DEFAULT_SITE_SETTINGS,
+} from '../data/catalogSeed';
+import {
+  calculateSubtotal,
+  isProductVisibleToShopper,
+  mergeCatalogProducts,
+  resolveStoreCategories,
+} from '../utils/commerce';
 import {
   convertGbpAmount,
   detectRegionFromCountry,
@@ -61,6 +71,7 @@ import type {
   Product,
   PromoBanner,
   SiteSettings,
+  StoreCategoryConfig,
   StoreCurrencyCode,
   StoreRegionKey,
 } from '../types/store';
@@ -99,6 +110,9 @@ interface StoreContextValue {
   signOut: () => Promise<void>;
   products: Product[]; // All products (admin sees drafts/scheduled)
   visibleProducts: Product[]; // Active/published products for shoppers
+  categories: StoreCategoryConfig[];
+  activeCategories: StoreCategoryConfig[];
+  firestoreProductIds: string[];
   promoBanners: PromoBanner[];
   siteSettings: SiteSettings;
   catalogFromFirestore: boolean;
@@ -191,6 +205,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [, setAuthTick] = useState(0);
 
   const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
+  const [firestoreProductIds, setFirestoreProductIds] = useState<string[]>([]);
   const [promoBanners, setPromoBanners] = useState<PromoBanner[]>(DEFAULT_PROMO_BANNERS);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [catalogFromFirestore, setCatalogFromFirestore] = useState(false);
@@ -518,23 +533,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         getDocs(query(collection(db, 'promoBanners'), limit(25))).catch(() => null),
       ]);
 
-      if (settingsSnap.exists()) {
-        setSiteSettings({
-          ...DEFAULT_SITE_SETTINGS,
-          ...(settingsSnap.data() as Partial<SiteSettings>),
-        });
-      } else {
-        setSiteSettings(DEFAULT_SITE_SETTINGS);
-      }
+      const nextSettings: SiteSettings = settingsSnap.exists()
+        ? {
+            ...DEFAULT_SITE_SETTINGS,
+            ...(settingsSnap.data() as Partial<SiteSettings>),
+          }
+        : DEFAULT_SITE_SETTINGS;
+      setSiteSettings(nextSettings);
 
       if (!productsSnap.empty) {
-        const list: Product[] = productsSnap.docs.map((d) => ({
+        const fsList: Product[] = productsSnap.docs.map((d) => ({
           ...(d.data() as Omit<Product, 'id'>),
           id: d.id,
         }));
-        setProducts(list);
-        setCatalogFromFirestore(true);
+        const seeded = Boolean(nextSettings.catalogSeeded);
+        setFirestoreProductIds(fsList.map((p) => p.id));
+        setProducts(mergeCatalogProducts(fsList, DEFAULT_PRODUCTS, seeded));
+        setCatalogFromFirestore(seeded);
       } else {
+        setFirestoreProductIds([]);
         setProducts(DEFAULT_PRODUCTS);
         setCatalogFromFirestore(false);
       }
@@ -549,6 +566,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       console.warn('Using bundled catalog fallback:', err);
+      setFirestoreProductIds([]);
       setProducts(DEFAULT_PRODUCTS);
       setPromoBanners(DEFAULT_PROMO_BANNERS);
       setSiteSettings(DEFAULT_SITE_SETTINGS);
@@ -954,6 +972,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [wishlistIds]
   );
 
+  const categories = useMemo(
+    () => resolveStoreCategories(siteSettings, DEFAULT_CATEGORIES),
+    [siteSettings]
+  );
+
+  const activeCategories = useMemo(
+    () => categories.filter((c) => c.enabled),
+    [categories]
+  );
+
   const visibleProducts = useMemo(
     () => products.filter((p) => isProductVisibleToShopper(p)),
     [products]
@@ -1016,6 +1044,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       signOut,
       products,
       visibleProducts,
+      categories,
+      activeCategories,
+      firestoreProductIds,
       promoBanners,
       siteSettings,
       catalogFromFirestore,
@@ -1069,6 +1100,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       signOut,
       products,
       visibleProducts,
+      categories,
+      activeCategories,
+      firestoreProductIds,
       promoBanners,
       siteSettings,
       catalogFromFirestore,

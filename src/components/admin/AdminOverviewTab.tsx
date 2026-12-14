@@ -8,6 +8,7 @@ import type {
   Product,
   ProductMetaRecord,
   ReturnRequest,
+  StoreCategoryConfig,
   VisitorSession,
 } from '../../types/store';
 import {
@@ -37,6 +38,7 @@ export function AdminOverviewTab({
   orders,
   customers,
   products,
+  categories = [],
   returns,
   expenses,
   productMeta,
@@ -57,6 +59,7 @@ export function AdminOverviewTab({
   orders: OrderRecord[];
   customers: CustomerRecord[];
   products: Product[];
+  categories?: StoreCategoryConfig[];
   returns: ReturnRequest[];
   expenses: ExpenseRecord[];
   productMeta: Record<string, ProductMetaRecord>;
@@ -88,17 +91,27 @@ export function AdminOverviewTab({
     endMs: window.endMs,
   });
 
-  const categorySales = ['women', 'men', 'girls', 'boys'].map((cat) => {
+  const activeCategoryEntries =
+    categories.length > 0
+      ? categories.map((c) => ({ key: c.key, label: c.label }))
+      : [
+          { key: 'women', label: 'Women' },
+          { key: 'men', label: 'Men' },
+          { key: 'girls', label: 'Girls' },
+          { key: 'boys', label: 'Boys' },
+        ];
+
+  const categorySales = activeCategoryEntries.map((cat) => {
     const rev = orders
       .filter((o) => o.status !== 'cancelled')
       .reduce((sum, o) => {
         const catTotal = o.items.reduce((s, it) => {
           const prod = products.find((p) => p.id === it.productId);
-          return prod?.category === cat ? s + it.price * it.quantity : s;
+          return prod?.category === cat.key ? s + it.price * it.quantity : s;
         }, 0);
         return sum + catTotal;
       }, 0);
-    return { label: cat.charAt(0).toUpperCase() + cat.slice(1), value: Number(rev.toFixed(2)) };
+    return { label: cat.label, value: Number(rev.toFixed(2)) };
   });
 
   const paymentMethodCounts = ['stripe', 'paystack', 'paypal', 'bank_transfer'].map((prov) => ({
@@ -124,28 +137,28 @@ export function AdminOverviewTab({
           <button
             type="button"
             onClick={onQuickAddProduct}
-            className="px-3.5 py-2 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-[11px] tracking-[0.14em] uppercase"
+            className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-[11px] font-medium tracking-[0.14em] uppercase transition-colors shadow-xs shadow-indigo-600/20"
           >
             + Add Product
           </button>
           <button
             type="button"
             onClick={() => onNavigateTab('banners')}
-            className="px-3.5 py-2 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-[11px] tracking-[0.14em] uppercase"
+            className="px-3.5 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200 text-[11px] tracking-[0.14em] uppercase transition-colors"
           >
             + Add Banner
           </button>
           <button
             type="button"
             onClick={() => onNavigateTab('email_campaigns')}
-            className="px-3.5 py-2 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-[11px] tracking-[0.14em] uppercase"
+            className="px-3.5 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200 text-[11px] tracking-[0.14em] uppercase transition-colors"
           >
             New Email Campaign
           </button>
           <button
             type="button"
             onClick={() => onNavigateTab('reports')}
-            className="px-3.5 py-2 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-[11px] tracking-[0.14em] uppercase"
+            className="px-3.5 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200 text-[11px] tracking-[0.14em] uppercase transition-colors"
           >
             Export Reports
           </button>
@@ -169,13 +182,13 @@ export function AdminOverviewTab({
             key={kpi.id}
             type="button"
             onClick={() => onNavigateTab(kpi.targetTab as AdminTabId)}
-            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-950 dark:hover:border-white p-4 transition-colors group"
+            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl hover:border-indigo-500 dark:hover:border-indigo-400 p-4 transition-all shadow-xs hover:shadow-sm group"
           >
             <div className="flex items-start justify-between gap-2">
               <p className="text-[10px] tracking-[0.15em] uppercase text-neutral-500 dark:text-neutral-400">
                 {kpi.label}
               </p>
-              <ArrowRight className="w-3.5 h-3.5 text-neutral-300 dark:text-neutral-600 group-hover:text-neutral-950 dark:group-hover:text-white shrink-0 transition-colors" />
+              <ArrowRight className="w-3.5 h-3.5 text-neutral-300 dark:text-neutral-600 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 shrink-0 transition-colors" />
             </div>
             <p className="font-editorial text-2xl sm:text-3xl mt-2 tabular-nums">{kpi.value}</p>
             <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
@@ -238,13 +251,13 @@ export function AdminOverviewTab({
 
       {/* Recent Orders & Notifications Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6">
+        <div className="lg:col-span-7 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-editorial text-2xl">Recent Orders</h3>
             <button
               type="button"
               onClick={() => onNavigateTab('orders_all')}
-              className="text-xs tracking-[0.14em] uppercase underline underline-offset-4"
+              className="text-xs tracking-[0.14em] uppercase text-indigo-600 dark:text-indigo-400 hover:underline underline-offset-4"
             >
               Manage Orders
             </button>
@@ -281,13 +294,13 @@ export function AdminOverviewTab({
           )}
         </div>
 
-        <div className="lg:col-span-5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6">
+        <div className="lg:col-span-5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-editorial text-2xl">Store Alerts</h3>
             <button
               type="button"
               onClick={() => onNavigateTab('notifications')}
-              className="text-xs tracking-[0.14em] uppercase underline underline-offset-4"
+              className="text-xs tracking-[0.14em] uppercase text-indigo-600 dark:text-indigo-400 hover:underline underline-offset-4"
             >
               All Alerts
             </button>
@@ -303,9 +316,9 @@ export function AdminOverviewTab({
                   key={n.id}
                   type="button"
                   onClick={() => onNavigateTab((n.targetTab || 'notifications') as AdminTabId)}
-                  className="w-full text-left border border-neutral-200 dark:border-neutral-800 hover:border-neutral-950 dark:hover:border-white p-3 transition-colors"
+                  className="w-full text-left border border-neutral-200 dark:border-neutral-800 rounded-xl hover:border-indigo-500 dark:hover:border-indigo-400 p-3.5 transition-colors"
                 >
-                  <p className="text-[10px] uppercase tracking-[0.14em] text-neutral-500 dark:text-neutral-400">
+                  <p className="text-[10px] uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-400 font-medium">
                     {n.type} · {n.read ? 'Read' : 'Action Required'}
                   </p>
                   <p className="text-xs font-medium mt-0.5">{n.title}</p>

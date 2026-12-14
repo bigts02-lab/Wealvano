@@ -9,7 +9,7 @@ import {
   resolveDateWindow,
 } from './analytics';
 import { buildCsvString, escapeCsvCell } from './csvExport';
-import { buildTransactionalEmailPayload, renderWealvanoEmailHtml } from './emailTemplates';
+import { buildTransactionalEmailPayload, renderWealvanoEmailHtml, TRANSACTIONAL_EMAIL_CATALOG } from './emailTemplates';
 import type { OrderRecord, Product } from '../types/store';
 
 const nowMs = Date.parse('2026-06-15T12:00:00Z');
@@ -197,8 +197,29 @@ test('WEALVANO email generator escapes HTML and builds transactional emails', ()
   const tx = buildTransactionalEmailPayload({
     kind: 'order_dispatched',
     customerName: 'Alice',
-    order: { orderNumber: 'WLV-100001', trackingCarrier: 'DHL', trackingNumber: 'DHL999' },
+    order: {
+      orderNumber: 'WLV-100001',
+      trackingCarrier: 'DHL',
+      trackingNumber: 'DHL999',
+      currency: 'GBP',
+      subtotal: 290,
+      shippingFee: 0,
+      total: 290,
+      items: [
+        {
+          productId: 'p1',
+          name: 'Tailored Wool Blazer',
+          price: 290,
+          quantity: 1,
+          size: 'M',
+          colorName: 'Black',
+          image: '/img1.jpg',
+        },
+      ],
+    },
   });
   assert.match(tx.subject, /WLV-100001/);
   assert.match(tx.html, /DHL999/);
+  assert.match(tx.html, /Tailored Wool Blazer/);
+  assert.equal(TRANSACTIONAL_EMAIL_CATALOG.length, 10);
 });

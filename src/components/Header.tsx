@@ -17,6 +17,7 @@ export function Header() {
     isAdmin,
     siteSettings,
     activeStoreName,
+    activeCategories,
   } = useStore();
   const headerBrandLabel = siteSettings.applyStoreNameToHeader !== false ? activeStoreName : 'WEALVANO';
 
@@ -54,8 +55,10 @@ export function Header() {
     { label: 'HOME', to: '/' },
     { label: 'SHOP', to: '/shop' },
     { label: 'COLLECTIONS', to: '/collections', hasDropdown: true },
-    { label: 'WOMEN', to: '/shop?category=women' },
-    { label: 'MEN', to: '/shop?category=men' },
+    ...activeCategories.slice(0, 2).map((cat) => ({
+      label: cat.label.toUpperCase(),
+      to: `/shop?category=${encodeURIComponent(cat.key)}`,
+    })),
     { label: 'HERITAGE', to: '/about' },
   ];
 
@@ -69,9 +72,9 @@ export function Header() {
             : 'bg-white/98 text-neutral-950 border-b border-neutral-200'
         }`}
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left: Persistent Menu Trigger + Desktop Links */}
-          <div className="flex items-center gap-3 lg:gap-4 xl:gap-5 lg:flex-1 min-w-0">
+          <div className="flex items-center gap-2 lg:gap-4 xl:gap-5 lg:flex-1 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -80,7 +83,7 @@ export function Header() {
               }}
               aria-expanded={mobileMenuOpen}
               aria-label="Toggle navigation menu"
-              className="p-2 -ml-2 min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 shrink-0 opacity-90 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              className="p-2 -ml-1.5 sm:-ml-2 min-w-[40px] min-h-[40px] flex items-center justify-center gap-2 shrink-0 opacity-90 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
             >
               {mobileMenuOpen ? (
                 <X className="w-5 h-5" strokeWidth={1.5} />
@@ -141,13 +144,13 @@ export function Header() {
             </button>
           </div>
 
-          {/* Right: Search, Account, Shopping Bag */}
-          <div className="flex items-center justify-end gap-1 sm:gap-3 lg:flex-1">
+          {/* Right: Search, Admin (admin only), Account, Shopping Bag */}
+          <div className="flex items-center justify-end gap-0.5 sm:gap-2.5 lg:flex-1">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label="Open product search"
-              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center opacity-90 hover:opacity-100 transition-opacity"
+              className="p-2 min-w-[36px] sm:min-w-[40px] min-h-[40px] flex items-center justify-center opacity-90 hover:opacity-100 transition-opacity"
             >
               <Search className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
@@ -157,10 +160,10 @@ export function Header() {
                 type="button"
                 onClick={() => navigate('/admin')}
                 aria-label="Open Admin Dashboard"
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-current/25 text-[10px] tracking-[0.18em] uppercase opacity-90 hover:opacity-100 transition-opacity"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 border border-current/25 text-[9px] sm:text-[10px] tracking-[0.14em] sm:tracking-[0.18em] uppercase opacity-95 hover:opacity-100 transition-opacity shrink-0"
               >
-                <Shield className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Admin</span>
+                <Shield className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                <span className="hidden min-[380px]:inline">Admin</span>
               </button>
             )}
 
@@ -168,7 +171,7 @@ export function Header() {
               type="button"
               onClick={() => navigate('/account')}
               aria-label={user ? 'Open customer account' : 'Sign in or open account'}
-              className="hidden sm:flex p-2 min-w-[40px] min-h-[40px] items-center justify-center opacity-90 hover:opacity-100 transition-opacity"
+              className="flex p-2 min-w-[36px] sm:min-w-[40px] min-h-[40px] items-center justify-center opacity-90 hover:opacity-100 transition-opacity"
             >
               <User className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
@@ -177,7 +180,7 @@ export function Header() {
               type="button"
               onClick={() => setCartDrawerOpen(true)}
               aria-label={`Open shopping bag (${cartCount} items)`}
-              className="p-2 -mr-2 sm:mr-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 opacity-90 hover:opacity-100 transition-opacity"
+              className="p-2 -mr-1.5 sm:mr-0 min-w-[40px] sm:min-w-[44px] min-h-[40px] flex items-center justify-center gap-1 opacity-90 hover:opacity-100 transition-opacity"
             >
               <ShoppingBag className="w-[18px] h-[18px]" strokeWidth={1.5} />
               <span className="text-[11px] font-medium tabular-nums tracking-wider">
@@ -242,22 +245,17 @@ export function Header() {
                   </ul>
                 </div>
 
-                {[
-                  { title: 'Women', desc: 'Everyday tailoring & occasionwear', to: '/shop?category=women' },
-                  { title: 'Men', desc: 'Tailored coats & everyday essentials', to: '/shop?category=men' },
-                  { title: 'Girls', desc: 'Everyday moments & special outings', to: '/shop?category=girls' },
-                  { title: 'Boys', desc: 'Structured layering & daily comfort', to: '/shop?category=boys' },
-                ].map((col) => (
+                {activeCategories.slice(0, 4).map((cat) => (
                   <button
-                    key={col.title}
+                    key={cat.key}
                     type="button"
-                    onClick={() => navigate(col.to)}
+                    onClick={() => navigate(`/shop?category=${encodeURIComponent(cat.key)}`)}
                     className="text-left group p-3 -m-3 hover:bg-neutral-50 transition-colors"
                   >
                     <p className="font-editorial text-xl text-neutral-950 group-hover:underline underline-offset-4">
-                      {col.title}
+                      {cat.label}
                     </p>
-                    <p className="text-xs text-neutral-500 mt-1">{col.desc}</p>
+                    <p className="text-xs text-neutral-500 mt-1 line-clamp-2">{cat.description}</p>
                   </button>
                 ))}
               </div>
@@ -303,16 +301,16 @@ export function Header() {
                     { label: 'Home', to: '/' },
                     { label: 'Shop All', to: '/shop' },
                     { label: 'Collections', to: '/collections' },
-                    { label: 'Women', to: '/shop?category=women' },
-                    { label: 'Men', to: '/shop?category=men' },
-                    { label: 'Girls', to: '/shop?category=girls' },
-                    { label: 'Boys', to: '/shop?category=boys' },
+                    ...activeCategories.map((cat) => ({
+                      label: cat.label,
+                      to: `/shop?category=${encodeURIComponent(cat.key)}`,
+                    })),
                     { label: 'New Arrivals', to: '/shop?category=new' },
                     { label: 'Heritage', to: '/about' },
                     { label: 'Wholesale', to: '/wholesale' },
                   ].map((link) => (
                     <button
-                      key={link.label}
+                      key={`${link.label}-${link.to}`}
                       type="button"
                       onClick={() => navigate(link.to)}
                       className="w-full text-left py-3 text-base font-editorial tracking-wide border-b border-neutral-100 hover:pl-2 transition-all"

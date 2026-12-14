@@ -69,7 +69,8 @@ service cloud.firestore {
         isNonEmptyString(data.name, 120) &&
         isNonEmptyString(data.slug, 120) &&
         data.slug.matches('^[a-z0-9-]+$') &&
-        data.category in ['women', 'men', 'girls', 'boys'] &&
+        isNonEmptyString(data.category, 40) &&
+        data.category.matches('^[a-z0-9-]+$') &&
         isNonEmptyString(data.subcategory, 60) &&
         data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
         data.price is number && data.price >= 0 && data.price <= 1000000 &&
@@ -149,7 +150,7 @@ service cloud.firestore {
           'taxRatePercent', 'taxLabel', 'defaultStoreRegion',
           'ngnPerGbp', 'usdPerGbp', 'eurPerGbp', 'cadPerGbp',
           'abandonedCartDelay1Hours', 'abandonedCartDelay2Hours', 'abandonedCartDelay3Hours', 'abandonedCartEnabled',
-          'updatedAt'
+          'categories', 'adminMenuOrder', 'updatedAt'
         ]) &&
         isNonEmptyString(data.heroImage, 500) &&
         (!('heroSeason' in data) || isOptionalString(data.heroSeason, 80)) &&
@@ -194,6 +195,8 @@ service cloud.firestore {
         (!('abandonedCartDelay2Hours' in data) || (data.abandonedCartDelay2Hours is number && data.abandonedCartDelay2Hours >= 0)) &&
         (!('abandonedCartDelay3Hours' in data) || (data.abandonedCartDelay3Hours is number && data.abandonedCartDelay3Hours >= 0)) &&
         (!('abandonedCartEnabled' in data) || data.abandonedCartEnabled is bool) &&
+        (!('categories' in data) || (data.categories is list && data.categories.size() <= 30 && (data.categories.size() == 0 || data.categories[0] is map))) &&
+        (!('adminMenuOrder' in data) || (data.adminMenuOrder is list && data.adminMenuOrder.size() <= 15 && (data.adminMenuOrder.size() == 0 || data.adminMenuOrder[0] is map))) &&
         data.updatedAt is timestamp;
     }
 

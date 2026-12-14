@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   addDoc,
@@ -8,9 +8,24 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
-import { Plus, Trash2, Upload } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../firebase';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  ExternalLink,
+  LayoutGrid,
+  List,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { db } from '../../firebase';
+import { DEFAULT_SITE_SETTINGS } from '../../data/catalogSeed';
 import type {
   BannerPlacement,
   BannerTransition,
@@ -21,9 +36,15 @@ import type {
   ProductPublishStatus,
   PromoBanner,
   SiteSettings,
+  StoreCategoryConfig,
 } from '../../types/store';
 import { getEstimatedInventoryValue } from '../../utils/analytics';
-import { formatGBP, getEffectivePrice, slugify } from '../../utils/commerce';
+import {
+  buildFirestoreSiteSettingsPayload,
+  formatGBP,
+  getEffectivePrice,
+  slugify,
+} from '../../utils/commerce';
 import { formatMoney } from '../../utils/currency';
 import { exportProductsInventoryReport } from '../../utils/csvExport';
 import { ResilientImage } from '../ResilientImage';
@@ -33,6 +54,8 @@ export function AdminCatalogTabs({
   section,
   user,
   products,
+  categories,
+  firestoreProductIds,
   productMeta,
   movements,
   promoBanners,
@@ -40,12 +63,15 @@ export function AdminCatalogTabs({
   catalogFromFirestore,
   onRefreshCatalog,
   onReloadAdmin,
+  onOpenRoute,
   showToast,
   productFormRequestKey,
 }: {
   section: 'products' | 'categories' | 'collections' | 'inventory' | 'homepage_content' | 'banners';
   user: User;
   products: Product[];
+  categories: StoreCategoryConfig[];
+  firestoreProductIds: string[];
   productMeta: Record<string, ProductMetaRecord>;
   movements: InventoryMovement[];
   promoBanners: PromoBanner[];
@@ -53,6 +79,7 @@ export function AdminCatalogTabs({
   catalogFromFirestore: boolean;
   onRefreshCatalog: () => Promise<void>;
   onReloadAdmin: () => Promise<void>;
+  onOpenRoute: (route: string) => void;
   showToast: (msg: string) => void;
   productFormRequestKey?: number;
 }) {
@@ -90,6 +117,31 @@ export function AdminCatalogTabs({
     collectionTag: 'Collection 01',
   });
 
+  // Image preview lightbox
+  const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+
+  // Category manager state
+  const [categoryList, setCategoryList] = useState<StoreCategoryConfig[]>(categories);
+  const [categoryViewMode, setCategoryViewMode] = useState<'list' | 'grid'>('list');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [categoryFormOpen, setCategoryFormOpen] = useState(false);
+  const [savingCategories, setSavingCategories] = useState(false);
+  const [categoryForm, setCategoryForm] = useState({
+    key: '',
+    label: '',
+    description: '',
+    image: '',
+    noImage: false,
+    displayOrder: '5',
+    enabled: true,
+    isSystem: false,
+  });
+
+  // Collection rename state
+  const [renamingCollection, setRenamingCollection] = useState<string | null>(null);
+  const [renameTargetValue, setRenameTargetValue] = useState('');
+  const [savingCollectionRename, setSavingCollectionRename] = useState(false);
+
   // Inventory movement state
   const [stockAdjust, setStockAdjust] = useState({
     productId: products[0]?.id || '',
@@ -101,6 +153,27 @@ export function AdminCatalogTabs({
   // Homepage siteSettings state
   const [settingsForm, setSettingsForm] = useState<SiteSettings>(siteSettings);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setSettingsForm(siteSettings);
+  }, [siteSettings]);
+
+  useEffect(() => {
+    setCategoryList(categories);
+  }, [categories]);
+
+  useEffect(() => {
+    if (!stockAdjust.productId && products[0]?.id) {
+      setStockAdjust((prev) => ({ ...prev, productId: products[0].id }));
+    }
+  }, [products, stockAdjust.productId]);
+
+  useEffect(() => {
+    if (productFormRequestKey && productFormRequestKey > 0) {
+      openNewProductForm();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productFormRequestKey]);
 
   // Promo banner CRUD state
   const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
@@ -121,6 +194,38 @@ export function AdminCatalogTabs({
     displayOrder: '1',
     enabled: true,
   });
+
+  const renderLightbox = () =>
+    previewImage ? (
+      <div
+        role="dialog"
+        aria-label={`Image preview: ${previewImage.alt}`}
+        onClick={() => setPreviewImage(null)}
+        className="fixed inset-0 z-[80] bg-black/85 backdrop-blur-xs flex items-center justify-center p-6"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative max-w-3xl w-full bg-neutral-950 border border-white/15 p-3 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImage(null)}
+            aria-label="Close image preview"
+            className="absolute top-3 right-3 z-10 p-2 bg-black/80 text-white border border-white/25 hover:bg-white hover:text-neutral-950 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <div className="max-h-[75vh] overflow-hidden bg-neutral-900 flex items-center justify-center">
+            <ResilientImage
+              src={previewImage.src}
+              alt={previewImage.alt}
+              className="max-h-[75vh] w-auto object-contain"
+            />
+          </div>
+          <p className="text-xs text-neutral-300 mt-2.5 truncate font-mono">{previewImage.alt}</p>
+        </div>
+      </div>
+    ) : null;
 
   const openNewProductForm = () => {
     setEditingProductId(null);
@@ -219,35 +324,47 @@ export function AdminCatalogTabs({
     setSavingProduct(true);
     try {
       const existing = products.find((p) => p.id === id);
+      const existsInFirestore = firestoreProductIds.includes(id);
+      const safeDiscount =
+        discountPrice !== null && !Number.isNaN(discountPrice) && discountPrice >= 0 && discountPrice <= price
+          ? discountPrice
+          : null;
+      const safePriceNgn =
+        priceNgn !== null && !Number.isNaN(priceNgn) && priceNgn > 0 ? priceNgn : null;
+      const safeDiscountNgn =
+        discountPriceNgn !== null && !Number.isNaN(discountPriceNgn) && discountPriceNgn >= 0
+          ? discountPriceNgn
+          : null;
+
       const payload = {
-        sku,
-        name,
-        slug,
-        category: productForm.category,
-        subcategory: productForm.subcategory.trim() || 'Clothing',
-        description: productForm.description.trim(),
+        sku: sku.slice(0, 40),
+        name: name.slice(0, 120),
+        slug: slug.slice(0, 120),
+        category: (slugify(String(productForm.category)) || 'women') as CategoryKey,
+        subcategory: (productForm.subcategory.trim() || 'Clothing').slice(0, 60),
+        description: productForm.description.trim().slice(0, 2000),
         price,
-        discountPrice,
-        priceNgn: priceNgn !== null && !Number.isNaN(priceNgn) && priceNgn > 0 ? priceNgn : null,
-        discountPriceNgn:
-          discountPriceNgn !== null && !Number.isNaN(discountPriceNgn) && discountPriceNgn >= 0
-            ? discountPriceNgn
-            : null,
+        discountPrice: safeDiscount,
+        priceNgn: safePriceNgn,
+        discountPriceNgn: safeDiscountNgn,
         status: productForm.status,
         publishAt: productForm.status === 'scheduled' && productForm.publishAt ? productForm.publishAt : null,
         sizes: sizes.length > 0 ? sizes : ['M'],
         colorNames: colorNames.length > 0 ? colorNames : ['Black'],
         colorHexes: colorHexes.length > 0 ? colorHexes : ['#141414'],
-        images: productForm.images.slice(0, 8),
+        images: (productForm.images.length > 0
+          ? productForm.images
+          : ['/src/assets/images/wealvano_product_studio_1796976666910.jpg']
+        ).slice(0, 8),
         stock,
         featured: productForm.featured,
         newArrival: productForm.newArrival,
         popularity: existing?.popularity || 85,
-        collectionTag: productForm.collectionTag.trim(),
+        collectionTag: productForm.collectionTag.trim().slice(0, 60),
         updatedAt: serverTimestamp(),
       };
 
-      if (editingProductId && existing && catalogFromFirestore) {
+      if (existsInFirestore) {
         await updateDoc(doc(db, 'products', id), payload);
       } else {
         await setDoc(doc(db, 'products', id), {
@@ -274,11 +391,62 @@ export function AdminCatalogTabs({
 
       setProductFormOpen(false);
       await Promise.all([onRefreshCatalog(), onReloadAdmin()]);
-      showToast(editingProductId ? 'Product updated' : 'Product added');
+      showToast(editingProductId ? 'Product updated and live on store' : 'Product created and live on store');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'products');
+      console.error('Save product error:', err);
+      showToast(err instanceof Error ? `Could not save product: ${err.message}` : 'Failed to save product');
     } finally {
       setSavingProduct(false);
+    }
+  };
+
+  const handleToggleProductStatus = async (p: Product) => {
+    const nextStatus: ProductPublishStatus = p.status === 'draft' ? 'active' : 'draft';
+    try {
+      const existsInFirestore = firestoreProductIds.includes(p.id);
+      if (existsInFirestore) {
+        await updateDoc(doc(db, 'products', p.id), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'products', p.id), {
+          sku: p.sku,
+          name: p.name,
+          slug: p.slug,
+          category: p.category,
+          subcategory: p.subcategory,
+          description: p.description,
+          price: p.price,
+          discountPrice: p.discountPrice ?? null,
+          priceNgn: p.priceNgn ?? null,
+          discountPriceNgn: p.discountPriceNgn ?? null,
+          status: nextStatus,
+          sizes: p.sizes,
+          colorNames: p.colorNames,
+          colorHexes: p.colorHexes,
+          images: p.images,
+          stock: p.stock,
+          featured: p.featured,
+          newArrival: p.newArrival,
+          popularity: p.popularity,
+          collectionTag: p.collectionTag || '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await logAdminAction({
+        actorEmail,
+        action: 'product.status_toggled',
+        entityType: 'product',
+        entityId: p.id,
+        summary: `${p.name} set to ${nextStatus}`,
+      });
+      await onRefreshCatalog();
+      showToast(nextStatus === 'active' ? `${p.name} enabled on store` : `${p.name} hidden from store`);
+    } catch (err) {
+      console.error('Toggle product status error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to update product status');
     }
   };
 
@@ -295,7 +463,8 @@ export function AdminCatalogTabs({
       await onRefreshCatalog();
       showToast('Product deleted');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `products/${p.id}`);
+      console.error('Delete product error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to delete product');
     }
   };
 
@@ -310,10 +479,37 @@ export function AdminCatalogTabs({
     const delta = stockAdjust.type === 'sold' ? -Math.abs(qty) : qty;
     const nextStock = Math.max(0, target.stock + delta);
     try {
-      await updateDoc(doc(db, 'products', target.id), {
-        stock: nextStock,
-        updatedAt: serverTimestamp(),
-      });
+      if (firestoreProductIds.includes(target.id)) {
+        await updateDoc(doc(db, 'products', target.id), {
+          stock: nextStock,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'products', target.id), {
+          sku: target.sku,
+          name: target.name,
+          slug: target.slug,
+          category: target.category,
+          subcategory: target.subcategory,
+          description: target.description,
+          price: target.price,
+          discountPrice: target.discountPrice ?? null,
+          priceNgn: target.priceNgn ?? null,
+          discountPriceNgn: target.discountPriceNgn ?? null,
+          status: target.status || 'active',
+          sizes: target.sizes,
+          colorNames: target.colorNames,
+          colorHexes: target.colorHexes,
+          images: target.images,
+          stock: nextStock,
+          featured: target.featured,
+          newArrival: target.newArrival,
+          popularity: target.popularity,
+          collectionTag: target.collectionTag || '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await addDoc(collection(db, 'inventoryMovements'), {
         productId: target.id,
         productName: target.name,
@@ -334,7 +530,8 @@ export function AdminCatalogTabs({
       await Promise.all([onRefreshCatalog(), onReloadAdmin()]);
       showToast(`Stock updated to ${nextStock} units`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'inventoryMovements');
+      console.error('Adjust stock error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to adjust stock');
     }
   };
 
@@ -342,12 +539,50 @@ export function AdminCatalogTabs({
     e.preventDefault();
     setSavingSettings(true);
     try {
+      const nextCategories = categories.map((c) => {
+        if (c.key === 'women') {
+          return {
+            ...c,
+            image: settingsForm.womenBannerImage,
+            description: settingsForm.womenBannerDescription,
+          };
+        }
+        if (c.key === 'men') {
+          return {
+            ...c,
+            image: settingsForm.menBannerImage,
+            description: settingsForm.menBannerDescription,
+          };
+        }
+        if (c.key === 'girls') {
+          return {
+            ...c,
+            image: settingsForm.girlsBannerImage,
+            description: settingsForm.girlsBannerDescription,
+          };
+        }
+        if (c.key === 'boys') {
+          return {
+            ...c,
+            image: settingsForm.boysBannerImage,
+            description: settingsForm.boysBannerDescription,
+          };
+        }
+        return c;
+      });
+      const payload = buildFirestoreSiteSettingsPayload(
+        siteSettings,
+        {
+          ...settingsForm,
+          categories: nextCategories,
+          standardShippingRate: Number(settingsForm.standardShippingRate) || 0,
+          expressShippingRate: Number(settingsForm.expressShippingRate) || 0,
+          freeShippingThreshold: Number(settingsForm.freeShippingThreshold) || 0,
+        },
+        DEFAULT_SITE_SETTINGS
+      );
       await setDoc(doc(db, 'siteSettings', 'main'), {
-        ...siteSettings,
-        ...settingsForm,
-        standardShippingRate: Number(settingsForm.standardShippingRate) || 0,
-        expressShippingRate: Number(settingsForm.expressShippingRate) || 0,
-        freeShippingThreshold: Number(settingsForm.freeShippingThreshold) || 0,
+        ...payload,
         updatedAt: serverTimestamp(),
       });
       await logAdminAction({
@@ -360,9 +595,78 @@ export function AdminCatalogTabs({
       await onRefreshCatalog();
       showToast('Homepage settings saved');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'siteSettings/main');
+      console.error('Save settings error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to save homepage settings');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const persistCategories = async (nextCategories: StoreCategoryConfig[], toastText: string) => {
+    setSavingCategories(true);
+    try {
+      const normalized = [...nextCategories]
+        .sort((a, b) => a.displayOrder - b.displayOrder)
+        .map((c, idx) => ({
+          ...c,
+          displayOrder: Number(c.displayOrder) || idx + 1,
+        }));
+      const women = normalized.find((c) => c.key === 'women');
+      const men = normalized.find((c) => c.key === 'men');
+      const girls = normalized.find((c) => c.key === 'girls');
+      const boys = normalized.find((c) => c.key === 'boys');
+
+      const payload = buildFirestoreSiteSettingsPayload(
+        siteSettings,
+        {
+          categories: normalized,
+          ...(women
+            ? {
+                ...(women.image ? { womenBannerImage: women.image } : {}),
+                womenBannerDescription: women.description,
+              }
+            : {}),
+          ...(men
+            ? {
+                ...(men.image ? { menBannerImage: men.image } : {}),
+                menBannerDescription: men.description,
+              }
+            : {}),
+          ...(girls
+            ? {
+                ...(girls.image ? { girlsBannerImage: girls.image } : {}),
+                girlsBannerDescription: girls.description,
+              }
+            : {}),
+          ...(boys
+            ? {
+                ...(boys.image ? { boysBannerImage: boys.image } : {}),
+                boysBannerDescription: boys.description,
+              }
+            : {}),
+        },
+        DEFAULT_SITE_SETTINGS
+      );
+
+      await setDoc(doc(db, 'siteSettings', 'main'), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+      setCategoryList(normalized);
+      await logAdminAction({
+        actorEmail,
+        action: 'categories.updated',
+        entityType: 'siteSettings',
+        entityId: 'main',
+        summary: toastText,
+      });
+      await onRefreshCatalog();
+      showToast(toastText);
+    } catch (err) {
+      console.error('Save categories error:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to save categories');
+    } finally {
+      setSavingCategories(false);
     }
   };
 
@@ -453,7 +757,8 @@ export function AdminCatalogTabs({
       await onRefreshCatalog();
       showToast('Promotional banner saved');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `promoBanners/${id}`);
+      console.error('Save banner error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to save promotional banner');
     } finally {
       setSavingBanner(false);
     }
@@ -481,7 +786,8 @@ export function AdminCatalogTabs({
       await onRefreshCatalog();
       showToast(`Banner ${!b.enabled ? 'enabled' : 'disabled'}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `promoBanners/${b.id}`);
+      console.error('Toggle banner error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to update banner');
     }
   };
 
@@ -491,7 +797,8 @@ export function AdminCatalogTabs({
       await onRefreshCatalog();
       showToast('Banner deleted');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `promoBanners/${id}`);
+      console.error('Delete banner error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to delete banner');
     }
   };
 
@@ -550,10 +857,11 @@ export function AdminCatalogTabs({
             className="border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs uppercase"
           >
             <option value="all">All Collections</option>
-            <option value="women">Women</option>
-            <option value="men">Men</option>
-            <option value="girls">Girls</option>
-            <option value="boys">Boys</option>
+            {categories.map((cat) => (
+              <option key={cat.key} value={cat.key}>
+                {cat.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -604,7 +912,7 @@ export function AdminCatalogTabs({
               </div>
               <div>
                 <label htmlFor="prd-cat" className="block text-xs uppercase tracking-[0.12em] text-neutral-500 mb-1">
-                  Collection
+                  Collection / Category
                 </label>
                 <select
                   id="prd-cat"
@@ -614,10 +922,11 @@ export function AdminCatalogTabs({
                   }
                   className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-sm"
                 >
-                  <option value="women">Women</option>
-                  <option value="men">Men</option>
-                  <option value="girls">Girls</option>
-                  <option value="boys">Boys</option>
+                  {categories.map((cat) => (
+                    <option key={cat.key} value={cat.key}>
+                      {cat.label}{!cat.enabled ? ' (Hidden Category)' : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -830,27 +1139,86 @@ export function AdminCatalogTabs({
 
             <div className="space-y-3">
               <p className="text-xs uppercase tracking-[0.12em] text-neutral-500">
-                Product Images ({productForm.images.length})
+                Product Images ({productForm.images.length}) — Click any photo to preview, replace, or set as primary cover
               </p>
               <div className="flex flex-wrap gap-3">
                 {productForm.images.map((img, i) => (
-                  <div key={i} className="relative w-20 aspect-[3/4] border border-neutral-200 dark:border-neutral-700 bg-neutral-100">
-                    <ResilientImage src={img} alt="Preview" className="w-full h-full object-cover" />
-                    {productForm.images.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setProductForm({
-                            ...productForm,
-                            images: productForm.images.filter((_, idx) => idx !== i),
-                          })
-                        }
-                        aria-label="Remove product image"
-                        className="absolute top-1 right-1 bg-neutral-950 text-white px-1.5 py-0.5 text-[10px]"
-                      >
-                        ×
-                      </button>
-                    )}
+                  <div
+                    key={`${img}-${i}`}
+                    className="w-28 border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-950 p-1.5 space-y-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewImage({ src: img, alt: `${productForm.name || 'Product'} photo ${i + 1}` })
+                      }
+                      aria-label={`Preview image ${i + 1}`}
+                      className="relative w-full aspect-[3/4] block overflow-hidden group"
+                    >
+                      <ResilientImage src={img} alt="Preview" className="w-full h-full object-cover" />
+                      <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                        <Eye className="w-4 h-4" />
+                      </span>
+                      {i === 0 && (
+                        <span className="absolute top-1 left-1 bg-neutral-950 text-white px-1.5 py-0.5 text-[9px] uppercase tracking-wider">
+                          Primary
+                        </span>
+                      )}
+                    </button>
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase">
+                      {i > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [img, ...productForm.images.filter((_, idx) => idx !== i)];
+                            setProductForm({ ...productForm, images: next });
+                          }}
+                          className="inline-flex items-center gap-0.5 text-neutral-700 dark:text-neutral-300 hover:underline"
+                          title="Set as main cover photo"
+                        >
+                          <Star className="w-2.5 h-2.5" />
+                          <span>Primary</span>
+                        </button>
+                      ) : (
+                        <span className="text-neutral-400">Cover</span>
+                      )}
+                      <label className="cursor-pointer underline text-neutral-700 dark:text-neutral-300">
+                        <span>Replace</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setUploadingImage(true);
+                            const url = await uploadAdminImage(file, user, showToast);
+                            setUploadingImage(false);
+                            if (url) {
+                              setProductForm((prev) => ({
+                                ...prev,
+                                images: prev.images.map((item, idx) => (idx === i ? url : item)),
+                              }));
+                            }
+                          }}
+                        />
+                      </label>
+                      {productForm.images.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProductForm({
+                              ...productForm,
+                              images: productForm.images.filter((_, idx) => idx !== i),
+                            })
+                          }
+                          aria-label="Remove product image"
+                          className="text-red-600 dark:text-red-400"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -939,111 +1307,732 @@ export function AdminCatalogTabs({
                 <th className="p-3.5">Retail</th>
                 <th className="p-3.5">Cost Basis</th>
                 <th className="p-3.5">Stock</th>
-                <th className="p-3.5">Status</th>
+                <th className="p-3.5">Storefront</th>
                 <th className="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-              {filtered.map((p) => (
-                <tr key={p.id}>
-                  <td className="p-3.5">
-                    <div className="flex items-center gap-3">
-                      <ResilientImage
-                        src={p.images[0]}
-                        alt={p.name}
-                        className="w-10 h-12 object-cover bg-neutral-100 shrink-0"
-                      />
-                      <div>
-                        <p className="font-medium">{p.name}</p>
-                        <p className="text-[11px] text-neutral-500">{p.subcategory}</p>
+              {filtered.map((p) => {
+                const isLive = p.status !== 'draft';
+                return (
+                  <tr key={p.id} className="hover:bg-neutral-50/80 dark:hover:bg-neutral-800/30 transition-colors">
+                    <td className="p-3.5">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openEditProductForm(p)}
+                          aria-label={`Edit ${p.name} photos`}
+                          className="relative group shrink-0 w-11 h-14 overflow-hidden bg-neutral-100 border border-neutral-200 dark:border-neutral-700"
+                        >
+                          <ResilientImage
+                            src={p.images[0]}
+                            alt={p.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditProductForm(p)}
+                          className="text-left group"
+                        >
+                          <p className="font-medium group-hover:underline underline-offset-4">{p.name}</p>
+                          <p className="text-[11px] text-neutral-500">{p.subcategory}</p>
+                        </button>
                       </div>
-                    </div>
-                  </td>
-                  <td className="p-3.5 font-mono text-xs">{p.sku}</td>
-                  <td className="p-3.5 capitalize">{p.category}</td>
-                  <td className="p-3.5">
-                    <div>
-                      {formatGBP(getEffectivePrice(p))}
-                      {p.discountPrice != null && p.discountPrice < p.price && (
-                        <span className="text-[11px] text-neutral-400 line-through ml-1.5">
-                          {formatGBP(p.price)}
-                        </span>
+                    </td>
+                    <td className="p-3.5 font-mono text-xs">{p.sku}</td>
+                    <td className="p-3.5 capitalize">{p.category}</td>
+                    <td className="p-3.5">
+                      <div>
+                        {formatGBP(getEffectivePrice(p))}
+                        {p.discountPrice != null && p.discountPrice < p.price && (
+                          <span className="text-[11px] text-neutral-400 line-through ml-1.5">
+                            {formatGBP(p.price)}
+                          </span>
+                        )}
+                      </div>
+                      {typeof p.priceNgn === 'number' && p.priceNgn > 0 && (
+                        <p className="text-[11px] text-neutral-500">
+                          {formatMoney(p.discountPriceNgn ?? p.priceNgn, 'NGN')}
+                        </p>
                       )}
-                    </div>
-                    {typeof p.priceNgn === 'number' && p.priceNgn > 0 && (
-                      <p className="text-[11px] text-neutral-500">
-                        {formatMoney(p.discountPriceNgn ?? p.priceNgn, 'NGN')}
-                      </p>
-                    )}
-                  </td>
-                  <td className="p-3.5 font-mono text-xs text-neutral-500">
-                    {productMeta[p.id]?.costPrice != null ? formatGBP(productMeta[p.id].costPrice) : '—'}
-                  </td>
-                  <td className="p-3.5">{p.stock}</td>
-                  <td className="p-3.5 capitalize">{p.status || 'active'}</td>
-                  <td className="p-3.5 text-right space-x-3">
-                    <button
-                      type="button"
-                      onClick={() => openEditProductForm(p)}
-                      className="text-xs uppercase tracking-[0.12em] underline underline-offset-4"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteProduct(p)}
-                      aria-label={`Delete ${p.name}`}
-                      className="text-red-600 dark:text-red-400 inline-flex items-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="p-3.5 font-mono text-xs text-neutral-500">
+                      {productMeta[p.id]?.costPrice != null ? formatGBP(productMeta[p.id].costPrice) : '—'}
+                    </td>
+                    <td className="p-3.5">{p.stock}</td>
+                    <td className="p-3.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleProductStatus(p)}
+                        className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] border ${
+                          isLive
+                            ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20'
+                            : 'border-neutral-300 text-neutral-500'
+                        }`}
+                      >
+                        {isLive ? 'Live · Disable' : 'Hidden · Enable'}
+                      </button>
+                    </td>
+                    <td className="p-3.5 text-right whitespace-nowrap space-x-3">
+                      <button
+                        type="button"
+                        onClick={() => onOpenRoute(`/product/${p.slug}`)}
+                        title="View piece on storefront"
+                        className="inline-flex items-center gap-1 text-xs uppercase tracking-[0.12em] text-neutral-600 dark:text-neutral-300 hover:underline underline-offset-4"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>View</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditProductForm(p)}
+                        className="text-xs uppercase tracking-[0.12em] underline underline-offset-4"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteProduct(p)}
+                        aria-label={`Delete ${p.name}`}
+                        className="text-red-600 dark:text-red-400 inline-flex items-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+        {renderLightbox()}
       </div>
     );
   }
 
-  // CATEGORIES
+  // CATEGORIES (List + Cards View, Edit/Update, Reorder, Image-Optional)
   if (section === 'categories') {
-    const cats: Array<{ key: CategoryKey; label: string }> = [
-      { key: 'women', label: 'Women' },
-      { key: 'men', label: 'Men' },
-      { key: 'girls', label: 'Girls' },
-      { key: 'boys', label: 'Boys' },
-    ];
+    const openNewCategoryForm = () => {
+      setEditingCategoryId(null);
+      setCategoryForm({
+        key: '',
+        label: '',
+        description: '',
+        image: '',
+        noImage: false,
+        displayOrder: String(categoryList.length + 1),
+        enabled: true,
+        isSystem: false,
+      });
+      setCategoryFormOpen(true);
+    };
+
+    const openEditCategoryForm = (c: StoreCategoryConfig) => {
+      setEditingCategoryId(c.id);
+      setCategoryForm({
+        key: c.key,
+        label: c.label,
+        description: c.description,
+        image: c.image,
+        noImage: !c.image,
+        displayOrder: String(c.displayOrder),
+        enabled: c.enabled,
+        isSystem: Boolean(c.isSystem),
+      });
+      setCategoryFormOpen(true);
+    };
+
+    const handleMoveCategory = async (index: number, delta: -1 | 1) => {
+      const target = index + delta;
+      if (target < 0 || target >= categoryList.length) return;
+      const reordered = categoryList.slice();
+      const [moved] = reordered.splice(index, 1);
+      reordered.splice(target, 0, moved);
+      const stamped = reordered.map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+      await persistCategories(stamped, `Reordered categories list`);
+    };
+
+    const handleSaveCategory = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const label = categoryForm.label.trim();
+      const rawKey = slugify(categoryForm.key.trim() || label);
+      if (!label || !rawKey) {
+        showToast('Enter a valid category name');
+        return;
+      }
+
+      if (!editingCategoryId && categoryList.some((c) => c.key === rawKey)) {
+        showToast(`Category slug "${rawKey}" already exists`);
+        return;
+      }
+
+      const resolvedImage = categoryForm.noImage ? '' : categoryForm.image.trim();
+
+      const nextEntry: StoreCategoryConfig = {
+        id: editingCategoryId || rawKey,
+        key: editingCategoryId
+          ? categoryList.find((c) => c.id === editingCategoryId)?.key || rawKey
+          : rawKey,
+        label,
+        description: categoryForm.description.trim() || `${label} clothing collection`,
+        image: resolvedImage,
+        displayOrder: Number(categoryForm.displayOrder) || categoryList.length + 1,
+        enabled: categoryForm.enabled,
+        isSystem: categoryForm.isSystem,
+      };
+
+      const nextList = editingCategoryId
+        ? categoryList.map((c) => (c.id === editingCategoryId ? nextEntry : c))
+        : [...categoryList, nextEntry];
+
+      await persistCategories(
+        nextList,
+        editingCategoryId ? `Updated ${label} category` : `Added ${label} category`
+      );
+      setCategoryFormOpen(false);
+    };
+
     return (
       <div className="space-y-6">
-        <h2 className="font-editorial text-2xl sm:text-3xl">Categories</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {cats.map((c) => {
-            const list = products.filter((p) => p.category === c.key);
-            const totalStock = list.reduce((s, p) => s + p.stock, 0);
-            const retailVal = list.reduce((s, p) => s + getEffectivePrice(p) * p.stock, 0);
-            const subcats = Array.from(new Set(list.map((p) => p.subcategory)));
-            return (
-              <div
-                key={c.key}
-                className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 space-y-3"
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-indigo-600 dark:text-indigo-400 font-medium">
+              Storefront Merchandising
+            </p>
+            <h2 className="font-editorial text-2xl sm:text-3xl mt-1">Categories Manager</h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+              Edit titles, reorder display sequence, toggle storefront visibility, or add new categories with or without artwork.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-1">
+              <button
+                type="button"
+                onClick={() => setCategoryViewMode('list')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs uppercase tracking-[0.1em] transition-colors ${
+                  categoryViewMode === 'list'
+                    ? 'bg-indigo-600 text-white font-medium'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
               >
-                <p className="text-[11px] uppercase tracking-[0.18em] text-neutral-500">Category</p>
-                <h3 className="font-editorial text-2xl">{c.label}</h3>
-                <p className="text-xs text-neutral-600 dark:text-neutral-300 tabular-nums">
-                  {list.length} Styles · {totalStock} Units · {formatGBP(retailVal)} Retail Value
-                </p>
-                <p className="text-[11px] text-neutral-500">{subcats.join(' · ') || 'No subcategories'}</p>
-              </div>
-            );
-          })}
+                <List className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategoryViewMode('grid')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs uppercase tracking-[0.1em] transition-colors ${
+                  categoryViewMode === 'grid'
+                    ? 'bg-indigo-600 text-white font-medium'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Cards</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={openNewCategoryForm}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium tracking-[0.14em] uppercase shadow-xs shadow-indigo-600/20"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Category</span>
+            </button>
+          </div>
         </div>
+
+        {categoryFormOpen && (
+          <form
+            onSubmit={handleSaveCategory}
+            className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5 shadow-xs"
+          >
+            <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800 pb-3">
+              <h3 className="font-editorial text-2xl">
+                {editingCategoryId ? `Edit Category · ${categoryForm.label}` : 'Create New Category'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCategoryFormOpen(false)}
+                className="text-xs uppercase tracking-[0.14em] text-neutral-500 hover:text-neutral-950 dark:hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Category Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={categoryForm.label}
+                  onChange={(e) => {
+                    const label = e.target.value;
+                    setCategoryForm((prev) => ({
+                      ...prev,
+                      label,
+                      ...(!editingCategoryId ? { key: slugify(label) } : {}),
+                    }));
+                  }}
+                  placeholder="e.g. Footwear, Knitwear, Accessories..."
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  URL Key / Slug
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={Boolean(editingCategoryId)}
+                  value={categoryForm.key}
+                  onChange={(e) => setCategoryForm({ ...categoryForm, key: slugify(e.target.value) })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-sm font-mono disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Display Order
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  value={categoryForm.displayOrder}
+                  onChange={(e) => setCategoryForm({ ...categoryForm, displayOrder: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                Category Description
+              </label>
+              <input
+                type="text"
+                value={categoryForm.description}
+                onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })}
+                placeholder="Shown on homepage and collection cards"
+                className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center bg-neutral-50/70 dark:bg-neutral-950/60 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
+              {!categoryForm.noImage && categoryForm.image.trim() ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewImage({
+                      src: categoryForm.image,
+                      alt: categoryForm.label || 'Category cover',
+                    })
+                  }
+                  className="w-24 aspect-[3/4] rounded-lg bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0"
+                >
+                  <ResilientImage
+                    src={categoryForm.image}
+                    alt={categoryForm.label || 'Category'}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ) : (
+                <div className="w-24 aspect-[3/4] rounded-lg bg-neutral-900 text-white border border-neutral-700 flex flex-col items-center justify-center p-2 text-center shrink-0">
+                  <span className="font-editorial text-xl">
+                    {(categoryForm.label || 'C').charAt(0).toUpperCase()}
+                  </span>
+                  <span className="text-[9px] uppercase tracking-[0.14em] text-neutral-400 mt-1">
+                    Text Card
+                  </span>
+                </div>
+              )}
+
+              <div className="flex-1 w-full space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
+                    Category Artwork (Optional)
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={categoryForm.noImage}
+                      onChange={(e) =>
+                        setCategoryForm((prev) => ({
+                          ...prev,
+                          noImage: e.target.checked,
+                          ...(e.target.checked ? { image: '' } : {}),
+                        }))
+                      }
+                    />
+                    <span>No image — render clean typographic card on storefront</span>
+                  </label>
+                </div>
+
+                <input
+                  type="text"
+                  disabled={categoryForm.noImage}
+                  placeholder="Optional image URL — or leave blank for a clean typographic card"
+                  value={categoryForm.image}
+                  onChange={(e) =>
+                    setCategoryForm({ ...categoryForm, image: e.target.value, noImage: false })
+                  }
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono disabled:opacity-50"
+                />
+
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs uppercase cursor-pointer hover:border-indigo-500">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Image</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const url = await uploadAdminImage(f, user, showToast);
+                        if (url) {
+                          setCategoryForm((prev) => ({ ...prev, image: url, noImage: false }));
+                        }
+                      }}
+                    />
+                  </label>
+                  {categoryForm.image && !categoryForm.noImage && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCategoryForm((prev) => ({ ...prev, image: '', noImage: true }))
+                      }
+                      className="text-xs uppercase tracking-[0.1em] text-neutral-500 hover:text-red-600 underline underline-offset-4"
+                    >
+                      Clear Image
+                    </button>
+                  )}
+                  <label className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.12em] ml-auto">
+                    <input
+                      type="checkbox"
+                      checked={categoryForm.enabled}
+                      onChange={(e) =>
+                        setCategoryForm({ ...categoryForm, enabled: e.target.checked })
+                      }
+                    />
+                    <span>Visible on Storefront</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingCategories}
+              className="px-7 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium tracking-[0.16em] uppercase disabled:opacity-50"
+            >
+              {savingCategories
+                ? 'Saving...'
+                : editingCategoryId
+                ? 'Update Category'
+                : 'Create Category'}
+            </button>
+          </form>
+        )}
+
+        {categoryViewMode === 'list' ? (
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-x-auto shadow-xs">
+            <table className="w-full text-left text-xs sm:text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/80 dark:bg-neutral-800/40 text-[11px] uppercase text-neutral-500">
+                  <th className="p-3.5">Order</th>
+                  <th className="p-3.5">Category</th>
+                  <th className="p-3.5">Description</th>
+                  <th className="p-3.5">Styles &amp; Inventory</th>
+                  <th className="p-3.5">Storefront</th>
+                  <th className="p-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                {categoryList.map((c, idx) => {
+                  const list = products.filter((p) => p.category === c.key);
+                  const totalStock = list.reduce((s, p) => s + p.stock, 0);
+                  const retailVal = list.reduce((s, p) => s + getEffectivePrice(p) * p.stock, 0);
+                  return (
+                    <tr
+                      key={c.id}
+                      className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30 transition-colors"
+                    >
+                      <td className="p-3.5">
+                        <div className="inline-flex items-center gap-1">
+                          <span className="font-mono text-xs text-neutral-400 w-5">#{idx + 1}</span>
+                          <button
+                            type="button"
+                            disabled={savingCategories || idx === 0}
+                            onClick={() => void handleMoveCategory(idx, -1)}
+                            aria-label={`Move ${c.label} up`}
+                            className="p-1 rounded border border-neutral-200 dark:border-neutral-700 disabled:opacity-30 hover:border-indigo-500"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingCategories || idx === categoryList.length - 1}
+                            onClick={() => void handleMoveCategory(idx, 1)}
+                            aria-label={`Move ${c.label} down`}
+                            className="p-1 rounded border border-neutral-200 dark:border-neutral-700 disabled:opacity-30 hover:border-indigo-500"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </td>
+                      <td className="p-3.5">
+                        <div className="flex items-center gap-3">
+                          {c.image ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewImage({ src: c.image, alt: c.label })}
+                              className="w-11 h-14 rounded-lg bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0"
+                            >
+                              <ResilientImage
+                                src={c.image}
+                                alt={c.label}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openEditCategoryForm(c)}
+                              className="w-11 h-14 rounded-lg bg-neutral-900 text-white border border-neutral-700 flex items-center justify-center font-editorial text-lg shrink-0"
+                              title="Text-only typographic category card"
+                            >
+                              {c.label.charAt(0).toUpperCase()}
+                            </button>
+                          )}
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => openEditCategoryForm(c)}
+                              className="font-editorial text-lg text-neutral-950 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left"
+                            >
+                              {c.label}
+                            </button>
+                            <p className="font-mono text-[11px] text-neutral-400">
+                              /{c.key} {!c.image ? '· Text Card' : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-3.5 max-w-xs">
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 line-clamp-2">
+                          {c.description || '—'}
+                        </p>
+                      </td>
+                      <td className="p-3.5 text-xs">
+                        <p className="font-medium">{list.length} Styles</p>
+                        <p className="text-neutral-500">
+                          {totalStock} Units · {formatGBP(retailVal)}
+                        </p>
+                      </td>
+                      <td className="p-3.5">
+                        <button
+                          type="button"
+                          disabled={savingCategories}
+                          onClick={() => {
+                            const updated = categoryList.map((item) =>
+                              item.id === c.id ? { ...item, enabled: !item.enabled } : item
+                            );
+                            void persistCategories(
+                              updated,
+                              `${c.label} ${!c.enabled ? 'enabled' : 'disabled'}`
+                            );
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-medium uppercase tracking-[0.12em] border ${
+                            c.enabled
+                              ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30'
+                              : 'border-neutral-300 dark:border-neutral-700 text-neutral-500'
+                          }`}
+                        >
+                          {c.enabled ? 'Live · Disable' : 'Hidden · Enable'}
+                        </button>
+                      </td>
+                      <td className="p-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditCategoryForm(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs uppercase tracking-[0.1em] hover:border-indigo-500 hover:text-indigo-600"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenRoute(`/shop?category=${c.key}`)}
+                            title={`View ${c.label} on store`}
+                            className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 hover:border-indigo-500"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                          {!c.isSystem && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = categoryList.filter((item) => item.id !== c.id);
+                                void persistCategories(updated, `Removed category ${c.label}`);
+                              }}
+                              aria-label={`Delete ${c.label}`}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-red-600 dark:text-red-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {categoryList.map((c) => {
+              const list = products.filter((p) => p.category === c.key);
+              const totalStock = list.reduce((s, p) => s + p.stock, 0);
+              const retailVal = list.reduce((s, p) => s + getEffectivePrice(p) * p.stock, 0);
+              return (
+                <div
+                  key={c.id}
+                  className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden flex flex-col shadow-xs"
+                >
+                  <div className="relative aspect-[4/3] bg-neutral-100 overflow-hidden group">
+                    {c.image ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditCategoryForm(c)}
+                          className="w-full h-full block"
+                        >
+                          <ResilientImage
+                            src={c.image}
+                            alt={c.label}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImage({ src: c.image, alt: c.label })}
+                          aria-label={`Preview ${c.label} artwork`}
+                          className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-black/75 text-white border border-white/20"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openEditCategoryForm(c)}
+                        className="w-full h-full bg-gradient-to-br from-neutral-900 to-neutral-950 text-white p-4 flex flex-col items-center justify-center text-center"
+                      >
+                        <span className="font-editorial text-3xl">{c.label.charAt(0)}</span>
+                        <span className="text-[10px] uppercase tracking-[0.16em] text-neutral-400 mt-1">
+                          Text-Only Card
+                        </span>
+                      </button>
+                    )}
+                    <span
+                      className={`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.12em] ${
+                        c.enabled
+                          ? 'bg-neutral-950 text-white'
+                          : 'bg-neutral-200 text-neutral-700'
+                      }`}
+                    >
+                      {c.enabled ? 'Live' : 'Hidden'}
+                    </span>
+                  </div>
+
+                  <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditCategoryForm(c)}
+                          className="font-editorial text-2xl hover:underline underline-offset-4 text-left"
+                        >
+                          {c.label}
+                        </button>
+                        <span className="font-mono text-[10px] text-neutral-400">#{c.key}</span>
+                      </div>
+                      <p className="text-xs text-neutral-500 line-clamp-2 mt-1">{c.description}</p>
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300 tabular-nums mt-2">
+                        {list.length} Styles · {totalStock} Units · {formatGBP(retailVal)}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openEditCategoryForm(c)}
+                          className="uppercase tracking-[0.12em] underline underline-offset-4"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingCategories}
+                          onClick={() => {
+                            const updated = categoryList.map((item) =>
+                              item.id === c.id ? { ...item, enabled: !item.enabled } : item
+                            );
+                            void persistCategories(
+                              updated,
+                              `${c.label} ${!c.enabled ? 'enabled' : 'disabled'}`
+                            );
+                          }}
+                          className="uppercase tracking-[0.12em] underline underline-offset-4"
+                        >
+                          {c.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenRoute(`/shop?category=${c.key}`)}
+                          title={`View ${c.label} on store`}
+                          className="text-neutral-500 hover:text-neutral-950 dark:hover:text-white"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                        {!c.isSystem && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = categoryList.filter((item) => item.id !== c.id);
+                              void persistCategories(updated, `Removed category ${c.label}`);
+                            }}
+                            aria-label={`Delete ${c.label}`}
+                            className="text-red-600 dark:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {renderLightbox()}
       </div>
     );
   }
 
-  // COLLECTIONS
+  // COLLECTIONS (Interactive Rename + Quick Edit Items)
   if (section === 'collections') {
     const map = new Map<string, Product[]>();
     products.forEach((p) => {
@@ -1052,33 +2041,153 @@ export function AdminCatalogTabs({
       arr.push(p);
       map.set(tag, arr);
     });
+
+    const handleRenameCollection = async (oldTag: string, list: Product[]) => {
+      const nextTag = renameTargetValue.trim();
+      if (!nextTag || nextTag === oldTag) {
+        setRenamingCollection(null);
+        return;
+      }
+      setSavingCollectionRename(true);
+      try {
+        const batch = writeBatch(db);
+        list.forEach((p) => {
+          if (firestoreProductIds.includes(p.id)) {
+            batch.update(doc(db, 'products', p.id), {
+              collectionTag: nextTag.slice(0, 60),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(doc(db, 'products', p.id), {
+              sku: p.sku,
+              name: p.name,
+              slug: p.slug,
+              category: p.category,
+              subcategory: p.subcategory,
+              description: p.description,
+              price: p.price,
+              discountPrice: p.discountPrice ?? null,
+              priceNgn: p.priceNgn ?? null,
+              discountPriceNgn: p.discountPriceNgn ?? null,
+              status: p.status || 'active',
+              sizes: p.sizes,
+              colorNames: p.colorNames,
+              colorHexes: p.colorHexes,
+              images: p.images,
+              stock: p.stock,
+              featured: p.featured,
+              newArrival: p.newArrival,
+              popularity: p.popularity,
+              collectionTag: nextTag.slice(0, 60),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+        await batch.commit();
+        await onRefreshCatalog();
+        setRenamingCollection(null);
+        showToast(`Renamed collection "${oldTag}" to "${nextTag}"`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to rename collection');
+      } finally {
+        setSavingCollectionRename(false);
+      }
+    };
+
     return (
       <div className="space-y-6">
-        <h2 className="font-editorial text-2xl sm:text-3xl">Collections & Edits</h2>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="font-editorial text-2xl sm:text-3xl">Collections &amp; Edits</h2>
+            <p className="text-xs text-neutral-500 mt-1">
+              Click any piece thumbnail to inspect or rename collection groups across products.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenRoute('/collections')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 border border-neutral-300 dark:border-neutral-700 text-xs uppercase tracking-[0.14em]"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Open Lookbook on Store</span>
+          </button>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {Array.from(map.entries()).map(([tag, list]) => (
             <div
               key={tag}
               className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 space-y-3"
             >
-              <div className="flex items-center justify-between">
-                <h3 className="font-editorial text-2xl">{tag}</h3>
-                <span className="text-xs font-mono text-neutral-500">{list.length} items</span>
+              <div className="flex items-center justify-between gap-3">
+                {renamingCollection === tag ? (
+                  <div className="flex items-center gap-2 flex-1">
+                    <input
+                      type="text"
+                      value={renameTargetValue}
+                      onChange={(e) => setRenameTargetValue(e.target.value)}
+                      className="flex-1 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2.5 py-1.5 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCollectionRename}
+                      onClick={() => void handleRenameCollection(tag, list)}
+                      className="px-3 py-1.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-[11px] uppercase"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingCollection(null)}
+                      className="text-xs text-neutral-500"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <h3 className="font-editorial text-2xl">{tag}</h3>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingCollection(tag);
+                          setRenameTargetValue(tag);
+                        }}
+                        className="text-xs uppercase tracking-[0.12em] underline underline-offset-4"
+                      >
+                        Rename
+                      </button>
+                      <span className="text-xs font-mono text-neutral-500">{list.length} items</span>
+                    </div>
+                  </>
+                )}
               </div>
               <p className="text-xs text-neutral-600 dark:text-neutral-300">
                 Featured: {list.filter((p) => p.featured).length} · New Arrivals:{' '}
                 {list.filter((p) => p.newArrival).length}
               </p>
-              <div className="flex flex-wrap gap-2 text-xs text-neutral-500">
-                {list.slice(0, 6).map((p) => (
-                  <span key={p.id} className="border border-neutral-200 dark:border-neutral-800 px-2 py-1">
-                    {p.name}
-                  </span>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {list.slice(0, 8).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPreviewImage({ src: p.images[0], alt: p.name })}
+                    className="inline-flex items-center gap-2 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-950 dark:hover:border-white px-2 py-1 transition-colors"
+                  >
+                    <ResilientImage
+                      src={p.images[0]}
+                      alt={p.name}
+                      className="w-5 h-6 object-cover"
+                    />
+                    <span>{p.name}</span>
+                  </button>
                 ))}
               </div>
             </div>
           ))}
         </div>
+        {renderLightbox()}
       </div>
     );
   }
@@ -1274,59 +2383,60 @@ export function AdminCatalogTabs({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
-              Hero Image URL
-            </label>
-            <input
-              type="text"
-              value={settingsForm.heroImage}
-              onChange={(e) => setSettingsForm({ ...settingsForm, heroImage: e.target.value })}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
-            />
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Upload Hero Image</span>
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  const url = await uploadAdminImage(f, user, showToast);
-                  if (url) setSettingsForm((prev) => ({ ...prev, heroImage: url }));
-                }}
-              />
-            </label>
-          </div>
-          <div className="space-y-2">
-            <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
-              Editorial Feature Image URL
-            </label>
-            <input
-              type="text"
-              value={settingsForm.editorialImage}
-              onChange={(e) => setSettingsForm({ ...settingsForm, editorialImage: e.target.value })}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
-            />
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Upload Feature Image</span>
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  const url = await uploadAdminImage(f, user, showToast);
-                  if (url) setSettingsForm((prev) => ({ ...prev, editorialImage: url }));
-                }}
-              />
-            </label>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          {(
+            [
+              { label: 'Hero Campaign Image', key: 'heroImage' },
+              { label: 'Editorial Feature Image', key: 'editorialImage' },
+              { label: 'Creative Collection Lineup Artwork', key: 'creativeCollectionImage' },
+            ] as const
+          ).map((entry) => (
+            <div
+              key={entry.key}
+              className="border border-neutral-200 dark:border-neutral-800 p-4 flex gap-4 items-start"
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewImage({ src: settingsForm[entry.key], alt: entry.label })}
+                className="w-24 aspect-[4/3] bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0 group relative"
+              >
+                <ResilientImage
+                  src={settingsForm[entry.key]}
+                  alt={entry.label}
+                  className="w-full h-full object-cover"
+                />
+                <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                  <Eye className="w-4 h-4" />
+                </span>
+              </button>
+              <div className="flex-1 min-w-0 space-y-2">
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
+                  {entry.label}
+                </label>
+                <input
+                  type="text"
+                  value={settingsForm[entry.key]}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, [entry.key]: e.target.value })}
+                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+                />
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Image</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const url = await uploadAdminImage(f, user, showToast);
+                      if (url) setSettingsForm((prev) => ({ ...prev, [entry.key]: url }));
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1358,7 +2468,7 @@ export function AdminCatalogTabs({
 
         <div className="border-t border-neutral-200 dark:border-neutral-800 pt-5 space-y-4">
           <p className="text-xs uppercase tracking-[0.16em] text-neutral-500">
-            Collection Artwork (Women, Men, Girls, Boys)
+            Collection Artwork (Women, Men, Girls, Boys — Click thumbnail to preview)
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {(
@@ -1369,31 +2479,50 @@ export function AdminCatalogTabs({
                 { label: 'Boys Banner', key: 'boysBannerImage' },
               ] as const
             ).map((entry) => (
-              <div key={entry.key} className="space-y-2">
-                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
-                  {entry.label}
-                </label>
-                <input
-                  type="text"
-                  value={settingsForm[entry.key]}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, [entry.key]: e.target.value })}
-                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
-                />
-                <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload {entry.label}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const url = await uploadAdminImage(f, user, showToast);
-                      if (url) setSettingsForm((prev) => ({ ...prev, [entry.key]: url }));
-                    }}
+              <div
+                key={entry.key}
+                className="border border-neutral-200 dark:border-neutral-800 p-3 flex gap-3 items-start"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage({ src: settingsForm[entry.key], alt: entry.label })}
+                  className="w-20 aspect-[3/4] bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0 relative group"
+                >
+                  <ResilientImage
+                    src={settingsForm[entry.key]}
+                    alt={entry.label}
+                    className="w-full h-full object-cover"
                   />
-                </label>
+                  <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                    <Eye className="w-4 h-4" />
+                  </span>
+                </button>
+                <div className="flex-1 min-w-0 space-y-2">
+                  <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
+                    {entry.label}
+                  </label>
+                  <input
+                    type="text"
+                    value={settingsForm[entry.key]}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, [entry.key]: e.target.value })}
+                    className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+                  />
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload {entry.label}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const url = await uploadAdminImage(f, user, showToast);
+                        if (url) setSettingsForm((prev) => ({ ...prev, [entry.key]: url }));
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
             ))}
           </div>
@@ -1406,6 +2535,7 @@ export function AdminCatalogTabs({
         >
           {savingSettings ? 'Saving...' : 'Save Homepage Settings'}
         </button>
+        {renderLightbox()}
       </form>
     );
   }
@@ -1547,59 +2677,89 @@ export function AdminCatalogTabs({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
-                Desktop Banner Image
-              </label>
-              <input
-                type="text"
-                required
-                value={bannerForm.desktopImage}
-                onChange={(e) => setBannerForm({ ...bannerForm, desktopImage: e.target.value })}
-                className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
-              />
-              <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload Desktop Image</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const url = await uploadAdminImage(f, user, showToast);
-                    if (url) setBannerForm((prev) => ({ ...prev, desktopImage: url }));
-                  }}
+            <div className="border border-neutral-200 dark:border-neutral-800 p-3 flex gap-3 items-start">
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewImage({ src: bannerForm.desktopImage, alt: 'Desktop banner preview' })
+                }
+                className="w-24 aspect-[16/9] bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0"
+              >
+                <ResilientImage
+                  src={bannerForm.desktopImage}
+                  alt="Desktop preview"
+                  className="w-full h-full object-cover"
                 />
-              </label>
+              </button>
+              <div className="flex-1 min-w-0 space-y-2">
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
+                  Desktop Banner Image
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={bannerForm.desktopImage}
+                  onChange={(e) => setBannerForm({ ...bannerForm, desktopImage: e.target.value })}
+                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+                />
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Desktop Image</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const url = await uploadAdminImage(f, user, showToast);
+                      if (url) setBannerForm((prev) => ({ ...prev, desktopImage: url }));
+                    }}
+                  />
+                </label>
+              </div>
             </div>
-            <div className="space-y-2">
-              <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
-                Mobile Banner Image
-              </label>
-              <input
-                type="text"
-                required
-                value={bannerForm.mobileImage}
-                onChange={(e) => setBannerForm({ ...bannerForm, mobileImage: e.target.value })}
-                className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
-              />
-              <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload Mobile Image</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const url = await uploadAdminImage(f, user, showToast);
-                    if (url) setBannerForm((prev) => ({ ...prev, mobileImage: url }));
-                  }}
+            <div className="border border-neutral-200 dark:border-neutral-800 p-3 flex gap-3 items-start">
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewImage({ src: bannerForm.mobileImage, alt: 'Mobile banner preview' })
+                }
+                className="w-16 aspect-[3/4] bg-neutral-100 border border-neutral-200 dark:border-neutral-700 overflow-hidden shrink-0"
+              >
+                <ResilientImage
+                  src={bannerForm.mobileImage}
+                  alt="Mobile preview"
+                  className="w-full h-full object-cover"
                 />
-              </label>
+              </button>
+              <div className="flex-1 min-w-0 space-y-2">
+                <label className="block text-xs uppercase tracking-[0.12em] text-neutral-500">
+                  Mobile Banner Image
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={bannerForm.mobileImage}
+                  onChange={(e) => setBannerForm({ ...bannerForm, mobileImage: e.target.value })}
+                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+                />
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-300 dark:border-neutral-700 text-[11px] uppercase cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Mobile Image</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const url = await uploadAdminImage(f, user, showToast);
+                      if (url) setBannerForm((prev) => ({ ...prev, mobileImage: url }));
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
 
@@ -1667,17 +2827,30 @@ export function AdminCatalogTabs({
               key={b.id}
               className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col sm:flex-row items-start sm:items-center gap-4"
             >
-              <ResilientImage
-                src={b.desktopImage}
-                alt={b.headline}
-                className="w-full sm:w-40 aspect-[16/9] object-cover bg-neutral-100 shrink-0"
-              />
+              <button
+                type="button"
+                onClick={() => openEditBanner(b)}
+                aria-label={`Edit banner ${b.headline}`}
+                className="w-full sm:w-40 aspect-[16/9] bg-neutral-100 shrink-0 overflow-hidden group"
+              >
+                <ResilientImage
+                  src={b.desktopImage}
+                  alt={b.headline}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                />
+              </button>
               <div className="flex-1 min-w-0">
                 <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">
                   Order #{b.displayOrder} · {b.placement.toUpperCase()} · Transition: {b.transition} ·{' '}
                   {b.enabled ? 'Enabled' : 'Disabled'}
                 </p>
-                <h3 className="font-editorial text-xl mt-0.5 truncate">{b.headline}</h3>
+                <button
+                  type="button"
+                  onClick={() => openEditBanner(b)}
+                  className="font-editorial text-xl mt-0.5 truncate hover:underline underline-offset-4 text-left block max-w-full"
+                >
+                  {b.headline}
+                </button>
                 <p className="text-xs text-neutral-500 truncate mt-0.5">{b.description}</p>
               </div>
               <div className="flex items-center gap-3">
@@ -1707,6 +2880,7 @@ export function AdminCatalogTabs({
             </div>
           ))}
       </div>
+      {renderLightbox()}
     </div>
   );
 }

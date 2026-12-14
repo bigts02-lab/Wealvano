@@ -46,7 +46,7 @@ export function BrandMark({
           <img
             src={resolvedLogoUrl}
             alt={displayName ? '' : resolvedName}
-            className="h-6 sm:h-7 w-auto max-w-[120px] object-contain shrink-0"
+            className={`${isHeader ? 'h-5 sm:h-7 max-w-[92px] sm:max-w-[120px]' : 'h-6 sm:h-7 max-w-[120px]'} w-auto object-contain shrink-0`}
           />
         ) : (
           <svg
@@ -55,7 +55,7 @@ export function BrandMark({
             viewBox="0 0 32 32"
             fill="none"
             aria-hidden="true"
-            className="shrink-0"
+            className={`shrink-0 ${isHeader ? 'w-[18px] h-[18px] sm:w-[22px] sm:h-[22px]' : 'w-[22px] h-[22px]'}`}
           >
             <rect
               x="1.5"
@@ -75,7 +75,13 @@ export function BrandMark({
           </svg>
         ))}
       {displayName && (
-        <span className="font-editorial text-[1.45rem] sm:text-[1.65rem] font-medium tracking-[0.26em] uppercase leading-none">
+        <span
+          className={`font-editorial font-medium uppercase leading-none ${
+            isHeader
+              ? 'text-[1.08rem] sm:text-[1.5rem] md:text-[1.65rem] tracking-[0.18em] sm:tracking-[0.26em]'
+              : 'text-[1.45rem] sm:text-[1.65rem] tracking-[0.26em]'
+          }`}
+        >
           {resolvedName}
         </span>
       )}

@@ -41,6 +41,15 @@ function loadFirebaseApiKey(): string {
   }
 }
 
+interface CustomPaymentMethod {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  accountDetails: string;
+  enabled: boolean;
+}
+
 interface ProviderConfig {
   stripe: {
     enabled: boolean;
@@ -67,6 +76,7 @@ interface ProviderConfig {
     accountReference: string;
     instructions: string;
   };
+  customMethods: CustomPaymentMethod[];
 }
 
 const DEFAULT_PAYMENT_CONFIG: ProviderConfig = {
@@ -95,6 +105,7 @@ const DEFAULT_PAYMENT_CONFIG: ProviderConfig = {
     accountReference: 'Use your Order Number as payment reference',
     instructions: 'Transfer the exact order total within 48 hours. Your order status remains awaiting payment until funds clear.',
   },
+  customMethods: [],
 };
 
 type EmailProviderType = 'none' | 'resend' | 'sendgrid' | 'postmark' | 'custom_webhook';
@@ -159,6 +170,12 @@ function readPaymentConfig(): ProviderConfig {
         paystack: { ...DEFAULT_PAYMENT_CONFIG.paystack, ...(parsed.paystack || {}) },
         paypal: { ...DEFAULT_PAYMENT_CONFIG.paypal, ...(parsed.paypal || {}) },
         bankTransfer: { ...DEFAULT_PAYMENT_CONFIG.bankTransfer, ...(parsed.bankTransfer || {}) },
+        customMethods: Array.isArray(parsed.customMethods)
+          ? parsed.customMethods.filter(
+              (m: unknown): m is CustomPaymentMethod =>
+                Boolean(m && typeof m === 'object' && typeof (m as CustomPaymentMethod).id === 'string' && typeof (m as CustomPaymentMethod).name === 'string')
+            )
+          : [],
       };
     }
   } catch (err) {
@@ -376,7 +393,7 @@ async function verifyAdminBearer(req: Request, res: Response, next: NextFunction
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   app.use('/uploads', express.static(UPLOAD_DIR));
 
@@ -410,6 +427,7 @@ async function startServer() {
         accountReference: cfg.bankTransfer.accountReference,
         instructions: cfg.bankTransfer.instructions,
       },
+      customMethods: cfg.customMethods.filter((m) => m.enabled),
     });
   });
 
@@ -439,6 +457,7 @@ async function startServer() {
         clientSecretMasked: maskSecret(cfg.paypal.clientSecret),
       },
       bankTransfer: cfg.bankTransfer,
+      customMethods: cfg.customMethods,
     });
   });
 
@@ -446,6 +465,31 @@ async function startServer() {
   app.put('/api/admin/payment-config', verifyAdminBearer, (req, res) => {
     const current = readPaymentConfig();
     const body = req.body || {};
+
+    const customMethods: CustomPaymentMethod[] = Array.isArray(body.customMethods)
+      ? body.customMethods
+          .slice(0, 20)
+          .map((raw: unknown): CustomPaymentMethod | null => {
+            if (!raw || typeof raw !== 'object') return null;
+            const entry = raw as Record<string, unknown>;
+            const name = String(entry.name || '').trim().slice(0, 80);
+            const rawId = String(entry.id || name)
+              .toLowerCase()
+              .replace(/[^a-z0-9-]+/g, '-')
+              .replace(/(^-|-$)/g, '')
+              .slice(0, 40);
+            if (!name || !rawId) return null;
+            return {
+              id: rawId,
+              name,
+              description: String(entry.description || '').trim().slice(0, 240),
+              instructions: String(entry.instructions || '').trim().slice(0, 600),
+              accountDetails: String(entry.accountDetails || '').trim().slice(0, 300),
+              enabled: entry.enabled !== false,
+            };
+          })
+          .filter((item: CustomPaymentMethod | null): item is CustomPaymentMethod => item !== null)
+      : current.customMethods;
 
     const updated: ProviderConfig = {
       stripe: {
@@ -473,6 +517,7 @@ async function startServer() {
         accountReference: String(body.bankTransfer?.accountReference ?? current.bankTransfer.accountReference).trim(),
         instructions: String(body.bankTransfer?.instructions ?? current.bankTransfer.instructions).trim(),
       },
+      customMethods,
     };
 
     writePaymentConfig(updated);
@@ -828,6 +873,31 @@ async function startServer() {
       }
     }
 
+    const customId = typeof provider === 'string' && provider.startsWith('custom:')
+      ? provider.slice('custom:'.length)
+      : String(provider);
+    const customMethod = cfg.customMethods.find((m) => m.id === customId);
+    if (customMethod) {
+      if (!customMethod.enabled) {
+        res.status(400).json({ error: `${customMethod.name} is currently disabled.` });
+        return;
+      }
+      const ref = `WLV-PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      res.json({
+        ok: true,
+        provider: `custom:${customMethod.id}`,
+        paymentStatus: 'awaiting_payment',
+        paymentReference: ref,
+        customInstructions: {
+          name: customMethod.name,
+          accountDetails: customMethod.accountDetails,
+          instructions: customMethod.instructions,
+        },
+        message: `Order recorded with ${customMethod.name}. Follow the payment instructions to complete settlement.`,
+      });
+      return;
+    }
+
     res.status(400).json({ error: 'Unsupported payment provider' });
   });
 
@@ -1041,8 +1111,8 @@ async function startServer() {
     }
     const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
     const buffer = Buffer.from(match[2], 'base64');
-    if (buffer.length > 3 * 1024 * 1024) {
-      res.status(400).json({ error: 'Image must be smaller than 3MB' });
+    if (buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image must be smaller than 5MB' });
       return;
     }
     const safeBase = path

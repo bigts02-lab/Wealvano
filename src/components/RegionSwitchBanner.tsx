@@ -15,19 +15,19 @@ export function RegionSwitchBanner() {
 
   const pathname = route.split('?')[0];
   if (pathname === '/admin' || pathname === '/checkout') return null;
+  if (consent === 'pending') return null;
   if (!detectedRegion || detectedRegion === storeRegion || regionMismatchDismissed) {
     return null;
   }
 
   const targetMeta = STORE_REGIONS[detectedRegion];
   const currentMeta = STORE_REGIONS[storeRegion];
-  const mobileTopOffset = consent === 'pending' ? 'top-20 bottom-auto sm:top-auto sm:bottom-4' : 'bottom-4';
 
   return (
     <div
       role="region"
       aria-label="Regional store notice"
-      className={`fixed ${mobileTopOffset} left-4 right-4 sm:right-auto sm:max-w-md z-40 bg-neutral-950 text-white border border-white/15 p-4 shadow-2xl`}
+      className="fixed bottom-3 left-3 right-3 sm:right-auto sm:left-5 sm:max-w-md z-30 bg-neutral-950 text-white border border-white/15 p-4 shadow-2xl"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">

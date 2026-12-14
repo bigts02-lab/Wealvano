@@ -8,16 +8,31 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { LogOut, Menu, Moon, RefreshCw, Sun, X } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  LogOut,
+  Menu,
+  Moon,
+  RefreshCw,
+  RotateCcw,
+  Store,
+  Sun,
+  X,
+} from 'lucide-react';
+import { db } from '../firebase';
 import { useStore } from '../context/StoreContext';
 import { AuthCredentialPanel } from '../components/AuthCredentialPanel';
-import { DEFAULT_PRODUCTS } from '../data/catalogSeed';
+import { DEFAULT_PRODUCTS, DEFAULT_SITE_SETTINGS } from '../data/catalogSeed';
 import type {
   AbandonedCartRecord,
   AdminAuditLog,
+  AdminMenuGroupOrder,
   AdminNotification,
   AnalyticsEvent,
   CustomerPrivateRecord,
@@ -38,9 +53,17 @@ import type {
 } from '../types/store';
 import { type DateRangePreset, resolveDateWindow } from '../utils/analytics';
 import {
+  moveAdminGroup,
+  moveAdminMenuItem,
+  resolveOrderedAdminMenu,
+  serializeAdminMenuOrder,
+} from '../utils/adminMenu';
+import { buildFirestoreSiteSettingsPayload } from '../utils/commerce';
+import {
   ADMIN_SIDEBAR_GROUPS,
   type AdminTabId,
   type MaskedPaymentConfig,
+  renderAdminTabIcon,
 } from '../components/admin/AdminShared';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminCatalogTabs } from '../components/admin/AdminCatalogTabs';
@@ -59,6 +82,8 @@ export function AdminDashboardPage() {
     products,
     promoBanners,
     siteSettings,
+    categories,
+    firestoreProductIds,
     catalogFromFirestore,
     refreshCatalog,
     navigate,
@@ -68,6 +93,17 @@ export function AdminDashboardPage() {
   const [darkMode, setDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [arrangeMenuMode, setArrangeMenuMode] = useState(false);
+  const [savingMenuOrder, setSavingMenuOrder] = useState(false);
+  const [localMenuOrder, setLocalMenuOrder] = useState<AdminMenuGroupOrder[] | undefined>(() => {
+    try {
+      const raw = localStorage.getItem('wealvano_admin_menu_order_v1');
+      if (raw) return JSON.parse(raw) as AdminMenuGroupOrder[];
+    } catch {
+      // ignore
+    }
+    return undefined;
+  });
   const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
   const [productFormRequestKey, setProductFormRequestKey] = useState(0);
 
@@ -107,6 +143,8 @@ export function AdminDashboardPage() {
   const [adminUids, setAdminUids] = useState<string[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<MaskedPaymentConfig | null>(null);
   const [emailConfig, setEmailConfig] = useState<EmailProviderPublicStatus | null>(null);
+  const [paymentLoadError, setPaymentLoadError] = useState<string | null>(null);
+  const [emailLoadError, setEmailLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -218,13 +256,23 @@ export function AdminDashboardPage() {
       setAuditLogs(auditSnap.docs.map((d) => ({ ...(d.data() as Omit<AdminAuditLog, 'id'>), id: d.id })));
       setAdminUids(adminsSnap.docs.map((d) => d.id));
 
+      setPaymentLoadError(null);
+      setEmailLoadError(null);
       const token = await user.getIdToken();
       const [payRes, emailRes] = await Promise.all([
-        fetch('/api/admin/payment-config', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/admin/email-config', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/admin/payment-config', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
+        fetch('/api/admin/email-config', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
       ]);
-      if (payRes.ok) setPaymentConfig((await payRes.json()) as MaskedPaymentConfig);
-      if (emailRes.ok) setEmailConfig((await emailRes.json()) as EmailProviderPublicStatus);
+      if (payRes && payRes.ok) {
+        setPaymentConfig((await payRes.json()) as MaskedPaymentConfig);
+      } else {
+        setPaymentLoadError('Could not load saved server payment settings. Showing editable defaults.');
+      }
+      if (emailRes && emailRes.ok) {
+        setEmailConfig((await emailRes.json()) as EmailProviderPublicStatus);
+      } else {
+        setEmailLoadError('Could not load saved email configuration. Showing editable defaults.');
+      }
     } catch (err) {
       console.error('Admin load error:', err);
     } finally {
@@ -296,9 +344,13 @@ export function AdminDashboardPage() {
           updatedAt: serverTimestamp(),
         });
       });
+      const payload = buildFirestoreSiteSettingsPayload(
+        siteSettings,
+        { catalogSeeded: true },
+        DEFAULT_SITE_SETTINGS
+      );
       batch2.set(doc(db, 'siteSettings', 'main'), {
-        ...siteSettings,
-        catalogSeeded: true,
+        ...payload,
         updatedAt: serverTimestamp(),
       });
       await batch2.commit();
@@ -306,7 +358,8 @@ export function AdminDashboardPage() {
       await refreshCatalog();
       showToast('Starter catalog published to Firestore');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'products');
+      console.error('Seed catalog error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to publish starter catalog');
     }
   };
 
@@ -417,129 +470,374 @@ export function AdminDashboardPage() {
     );
   }
 
+  const activeMenuOrderSource =
+    siteSettings.adminMenuOrder && siteSettings.adminMenuOrder.length > 0
+      ? siteSettings.adminMenuOrder
+      : localMenuOrder;
+
+  const orderedMenuGroups = useMemo(
+    () => resolveOrderedAdminMenu(ADMIN_SIDEBAR_GROUPS, activeMenuOrderSource),
+    [activeMenuOrderSource]
+  );
+
+  const persistAdminMenuGroups = async (
+    nextGroups: ReturnType<typeof resolveOrderedAdminMenu<AdminTabId>>,
+    successToast: string
+  ) => {
+    const serialized = serializeAdminMenuOrder(nextGroups);
+    setLocalMenuOrder(serialized);
+    try {
+      localStorage.setItem('wealvano_admin_menu_order_v1', JSON.stringify(serialized));
+    } catch {
+      // ignore storage quota errors
+    }
+    setSavingMenuOrder(true);
+    try {
+      const payload = buildFirestoreSiteSettingsPayload(
+        siteSettings,
+        { adminMenuOrder: serialized },
+        DEFAULT_SITE_SETTINGS
+      );
+      await setDoc(doc(db, 'siteSettings', 'main'), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+      await refreshCatalog();
+      showToast(successToast);
+    } catch (err) {
+      console.error('Save admin menu order error:', err);
+      showToast('Menu layout updated locally (sync retry needed)');
+    } finally {
+      setSavingMenuOrder(false);
+    }
+  };
+
   const selectTab = (tab: AdminTabId) => {
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
 
-  return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 text-neutral-950 dark:text-neutral-100 pt-20 pb-20 transition-colors">
-      <div className="max-w-[1520px] mx-auto px-4 sm:px-8">
-        {/* Top Admin Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-5 border-b border-neutral-200 dark:border-neutral-800 mb-8">
-          <div>
-            <p className="text-[11px] tracking-[0.22em] uppercase text-neutral-500 dark:text-neutral-400">
-              WEALVANO Store Administration
+  const activeTabLabel =
+    orderedMenuGroups.flatMap((g) => g.items).find((i) => i.id === activeTab)?.label || 'Dashboard';
+
+  const renderMenuNavigationContent = (isMobile: boolean) => (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-neutral-800 gap-2">
+        <div>
+          <p className="text-[10px] tracking-[0.2em] uppercase text-indigo-600 dark:text-indigo-400 font-semibold">
+            {siteSettings.storeName || 'WEALVANO'}
+          </p>
+          <p className="font-editorial text-lg leading-tight">Admin Menu</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={savingMenuOrder}
+            onClick={() => setArrangeMenuMode((v) => !v)}
+            title={arrangeMenuMode ? 'Finish arranging menu' : 'Arrange menu order'}
+            aria-pressed={arrangeMenuMode}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] uppercase tracking-[0.1em] font-medium transition-colors ${
+              arrangeMenuMode
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:border-indigo-500 hover:text-indigo-600'
+            }`}
+          >
+            {arrangeMenuMode ? <Check className="w-3 h-3" /> : <ArrowUpDown className="w-3 h-3" />}
+            <span>{arrangeMenuMode ? 'Done' : 'Arrange'}</span>
+          </button>
+          {arrangeMenuMode && (
+            <button
+              type="button"
+              disabled={savingMenuOrder}
+              onClick={() =>
+                void persistAdminMenuGroups(
+                  resolveOrderedAdminMenu(ADMIN_SIDEBAR_GROUPS, undefined),
+                  'Admin menu restored to default layout'
+                )
+              }
+              title="Reset menu order to default"
+              aria-label="Reset admin menu order"
+              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 hover:border-indigo-500"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) setMobileMenuOpen(false);
+              else setDesktopSidebarOpen(false);
+            }}
+            aria-label={isMobile ? 'Close mobile admin menu' : 'Close admin menu'}
+            className="p-1.5 rounded-lg text-neutral-500 hover:text-indigo-600 dark:hover:text-indigo-300"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {orderedMenuGroups.map((grp, grpIdx) => (
+        <div key={grp.group} className="space-y-1">
+          <div className="flex items-center justify-between px-2.5 pb-1">
+            <p className="text-[10px] tracking-[0.18em] uppercase text-neutral-400 dark:text-neutral-500 font-semibold">
+              {grp.group}
             </p>
-            <h1 className="font-editorial text-3xl sm:text-4xl mt-1">Admin Command Suite</h1>
+            {arrangeMenuMode && (
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={savingMenuOrder || grpIdx === 0}
+                  onClick={() =>
+                    void persistAdminMenuGroups(
+                      moveAdminGroup(orderedMenuGroups, grpIdx, -1),
+                      `Moved "${grp.group}" group up`
+                    )
+                  }
+                  aria-label={`Move ${grp.group} group up`}
+                  className="p-0.5 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 disabled:opacity-25"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMenuOrder || grpIdx === orderedMenuGroups.length - 1}
+                  onClick={() =>
+                    void persistAdminMenuGroups(
+                      moveAdminGroup(orderedMenuGroups, grpIdx, 1),
+                      `Moved "${grp.group}" group down`
+                    )
+                  }
+                  aria-label={`Move ${grp.group} group down`}
+                  className="p-0.5 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 disabled:opacity-25"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="space-y-0.5">
+            {grp.items.map((item, itemIdx) => {
+              const active = activeTab === item.id;
+              return (
+                <div key={item.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => selectTab(item.id)}
+                    className={`flex-1 min-w-0 flex items-center gap-2.5 text-left px-3 py-2 rounded-lg text-[11px] tracking-[0.08em] uppercase transition-all ${
+                      active
+                        ? 'bg-indigo-600 dark:bg-indigo-500 text-white font-medium shadow-xs shadow-indigo-600/20'
+                        : 'text-neutral-600 dark:text-neutral-300 hover:bg-indigo-50/90 hover:text-indigo-700 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200'
+                    }`}
+                  >
+                    {renderAdminTabIcon(item.id)}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                  {arrangeMenuMode && (
+                    <div className="inline-flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={savingMenuOrder || itemIdx === 0}
+                        onClick={() =>
+                          void persistAdminMenuGroups(
+                            moveAdminMenuItem(orderedMenuGroups, grpIdx, itemIdx, -1),
+                            `Moved "${item.label}" up`
+                          )
+                        }
+                        aria-label={`Move ${item.label} up`}
+                        className="p-1 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 disabled:opacity-25"
+                      >
+                        <ArrowUp className="w-2.5 h-2.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingMenuOrder || itemIdx === grp.items.length - 1}
+                        onClick={() =>
+                          void persistAdminMenuGroups(
+                            moveAdminMenuItem(orderedMenuGroups, grpIdx, itemIdx, 1),
+                            `Moved "${item.label}" down`
+                          )
+                        }
+                        aria-label={`Move ${item.label} down`}
+                        className="p-1 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:text-indigo-600 disabled:opacity-25"
+                      >
+                        <ArrowDown className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="admin-shell min-h-screen bg-neutral-50 dark:bg-neutral-950 text-neutral-950 dark:text-neutral-100 pb-20 transition-colors">
+      {/* Dedicated Top Admin Bar: Admin Menu + Switch to Store placed cleanly above left */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-neutral-950/95 backdrop-blur border-b border-neutral-200 dark:border-neutral-800 px-3 sm:px-8 py-2.5">
+        <div className="max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          {/* Above-Left Cluster: Admin Menu Toggle + Switch to Store + Active Section */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                  setDesktopSidebarOpen((v) => !v);
+                } else {
+                  setMobileMenuOpen((v) => !v);
+                }
+              }}
+              aria-label="Toggle admin menu"
+              aria-expanded={desktopSidebarOpen || mobileMenuOpen}
+              aria-pressed={desktopSidebarOpen || mobileMenuOpen}
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg border text-[11px] font-medium tracking-[0.14em] uppercase transition-colors shrink-0 ${
+                desktopSidebarOpen || mobileMenuOpen
+                  ? 'bg-indigo-600 dark:bg-indigo-500 text-white border-indigo-600 dark:border-indigo-400 shadow-xs shadow-indigo-600/20'
+                  : 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-neutral-700 hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4 shrink-0" /> : <Menu className="w-4 h-4 shrink-0" />}
+              <span>Admin Menu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              aria-label="Switch to store"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-500 dark:hover:text-white text-[11px] font-medium tracking-[0.14em] uppercase transition-colors shrink-0"
+            >
+              <Store className="w-3.5 h-3.5 shrink-0" />
+              <span>Switch to Store</span>
+            </button>
+
+            <div className="hidden md:flex items-center gap-2 pl-2 border-l border-neutral-200 dark:border-neutral-800 min-w-0">
+              <span className="text-[10px] tracking-[0.18em] uppercase text-neutral-400 shrink-0">
+                Section
+              </span>
+              <span className="text-xs font-medium tracking-[0.1em] uppercase text-indigo-600 dark:text-indigo-400 truncate">
+                {activeTabLabel}
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Right Utility Controls */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {!catalogFromFirestore && (
               <button
                 type="button"
                 onClick={() => void handleSeedCatalog()}
-                className="px-4 py-2.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.14em] uppercase hover:opacity-90"
+                className="px-3 sm:px-4 py-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 text-white text-[11px] font-medium tracking-[0.14em] uppercase hover:bg-indigo-700 shadow-xs shadow-indigo-600/20"
               >
-                Publish Starter Catalog
+                <span className="hidden sm:inline">Publish Starter Catalog</span>
+                <span className="sm:hidden">Publish</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => void loadAdminCollections()}
               aria-label="Refresh admin data"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200 text-[11px] tracking-[0.14em] uppercase"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingAdminData ? 'animate-spin' : ''}`} />
-              <span>Sync</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingAdminData ? 'animate-spin text-indigo-600' : ''}`} />
+              <span className="hidden sm:inline">Sync</span>
             </button>
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase"
+              aria-pressed={darkMode}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border text-[11px] tracking-[0.14em] uppercase transition-colors ${
+                darkMode
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : 'border-neutral-300 bg-white hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
             >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              <span>{darkMode ? 'Light' : 'Dark'}</span>
+              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{darkMode ? 'Light' : 'Dark'}</span>
             </button>
             <button
               type="button"
               onClick={() => void signOut()}
               aria-label="Sign out of administrator dashboard"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 text-[11px] tracking-[0.14em] uppercase"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen((v) => !v);
-                setDesktopSidebarOpen((v) => !v);
-              }}
-              aria-expanded={mobileMenuOpen || desktopSidebarOpen}
-              aria-label="Toggle admin sidebar sections"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-neutral-950 dark:border-white text-xs tracking-[0.14em] uppercase"
-            >
-              <Menu className="w-4 h-4" />
-              <span>Sections</span>
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
+      </header>
+
+      {/* Mobile Slide-Out Admin Navigation Drawer (Left) */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-[70] lg:hidden">
+          <div
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+          />
+          <nav
+            aria-label="Mobile admin navigation"
+            className="fixed top-0 left-0 bottom-0 w-[86vw] max-w-xs bg-white dark:bg-neutral-900 border-r border-neutral-200 dark:border-neutral-800 p-4 overflow-y-auto space-y-5 shadow-2xl flex flex-col justify-between"
+          >
+            {renderMenuNavigationContent(true)}
+
+            <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  navigate('/');
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-600 hover:text-white text-xs font-medium tracking-[0.14em] uppercase"
+              >
+                <Store className="w-4 h-4" />
+                <span>Switch to Store</span>
+              </button>
+            </div>
+          </nav>
+        </div>
+      )}
+
+      <div className="max-w-[1520px] mx-auto px-4 sm:px-8 pt-6">
+        {/* Clean Suite Heading */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-neutral-200 dark:border-neutral-800 mb-6">
+          <div>
+            <p className="text-[11px] tracking-[0.22em] uppercase text-indigo-600 dark:text-indigo-400 font-medium">
+              {siteSettings.storeName || 'WEALVANO'} Store Administration
+            </p>
+            <h1 className="font-editorial text-2xl sm:text-4xl mt-1">Admin Command Suite</h1>
+          </div>
+          <p className="text-[11px] tracking-[0.16em] uppercase text-neutral-500 dark:text-neutral-400 lg:hidden">
+            Active Section: <span className="text-indigo-600 dark:text-indigo-400 font-medium">{activeTabLabel}</span>
+          </p>
+        </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Grouped Sticky Responsive Sidebar */}
+          {/* Desktop Sticky Left Sidebar (directly under top-left Admin Menu button) */}
           <aside
-            className={`lg:col-span-3 xl:col-span-2 lg:sticky lg:top-24 ${
-              mobileMenuOpen ? 'block' : 'hidden'
-            } ${desktopSidebarOpen ? 'lg:block' : 'lg:hidden'}`}
+            className={`hidden lg:col-span-3 xl:col-span-2 lg:sticky lg:top-[4.75rem] ${
+              desktopSidebarOpen ? 'lg:block' : 'lg:hidden'
+            }`}
           >
             <nav
               aria-label="Admin sections"
-              className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-3 space-y-5 max-h-[82vh] overflow-y-auto"
+              className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 space-y-4 max-h-[calc(100vh-6rem)] overflow-y-auto shadow-xs"
             >
-              <div className="flex items-center justify-between px-3 pb-2 border-b border-neutral-100 dark:border-neutral-800">
-                <span className="text-[10px] tracking-[0.2em] uppercase text-neutral-500 font-semibold">
-                  Navigation
-                </span>
+              {renderMenuNavigationContent(false)}
+
+              <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800">
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setDesktopSidebarOpen(false);
-                  }}
-                  aria-label="Close admin menu"
-                  className="p-1 text-neutral-500 hover:text-neutral-950 dark:hover:text-white"
+                  onClick={() => navigate('/')}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white text-[11px] font-medium tracking-[0.12em] uppercase transition-colors"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Store className="w-3.5 h-3.5" />
+                  <span>Switch to Store</span>
                 </button>
               </div>
-              {ADMIN_SIDEBAR_GROUPS.map((grp) => (
-                <div key={grp.group}>
-                  <p className="px-3 pb-1.5 text-[10px] tracking-[0.2em] uppercase text-neutral-400 dark:text-neutral-500 font-semibold">
-                    {grp.group}
-                  </p>
-                  <div className="space-y-0.5">
-                    {grp.items.map((item) => {
-                      const active = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => selectTab(item.id)}
-                          className={`w-full text-left px-3 py-2 text-[11px] tracking-[0.12em] uppercase transition-colors ${
-                            active
-                              ? 'bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 font-medium'
-                              : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                          }`}
-                        >
-                          {item.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
             </nav>
           </aside>
 
@@ -558,6 +856,7 @@ export function AdminDashboardPage() {
                 orders={orders}
                 customers={customers}
                 products={products}
+                categories={categories}
                 returns={returns}
                 expenses={expenses}
                 productMeta={productMeta}
@@ -582,6 +881,8 @@ export function AdminDashboardPage() {
                 section={activeTab}
                 user={user}
                 products={products}
+                categories={categories}
+                firestoreProductIds={firestoreProductIds}
                 productMeta={productMeta}
                 movements={movements}
                 promoBanners={promoBanners}
@@ -589,6 +890,7 @@ export function AdminDashboardPage() {
                 catalogFromFirestore={catalogFromFirestore}
                 onRefreshCatalog={refreshCatalog}
                 onReloadAdmin={loadAdminCollections}
+                onOpenRoute={navigate}
                 showToast={showToast}
                 productFormRequestKey={productFormRequestKey}
               />
@@ -628,6 +930,7 @@ export function AdminDashboardPage() {
                 storeName={siteSettings.storeName}
                 supportEmail={siteSettings.storeSupportEmail}
                 taxLabel={siteSettings.taxLabel}
+                socialLinks={siteSettings.socialLinks}
                 onReloadAdmin={loadAdminCollections}
                 showToast={showToast}
               />
@@ -696,6 +999,7 @@ export function AdminDashboardPage() {
                 emailConfig={emailConfig}
                 onReloadAdmin={loadAdminCollections}
                 onRefreshCatalog={refreshCatalog}
+                onNavigateTab={selectTab}
                 showToast={showToast}
               />
             )}
@@ -714,6 +1018,8 @@ export function AdminDashboardPage() {
                 siteSettings={siteSettings}
                 paymentConfig={paymentConfig}
                 emailConfig={emailConfig}
+                paymentLoadError={paymentLoadError}
+                emailLoadError={emailLoadError}
                 notifications={liveNotifications}
                 auditLogs={auditLogs}
                 products={products}

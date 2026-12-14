@@ -1,9 +1,44 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { Printer, X } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  Boxes,
+  CreditCard,
+  FileSpreadsheet,
+  FolderKanban,
+  Globe,
+  Image as ImageIcon,
+  Layers,
+  LayoutDashboard,
+  Lock,
+  Mail,
+  PackageCheck,
+  Percent,
+  Printer,
+  Receipt,
+  RefreshCcw,
+  Settings,
+  Share2,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  TrendingUp,
+  Truck,
+  UserCheck,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { db } from '../../firebase';
-import type { OrderRecord, Product } from '../../types/store';
+import type {
+  CustomPaymentMethod,
+  EmailProviderPublicStatus,
+  OrderRecord,
+  Product,
+} from '../../types/store';
 import type { DateRangePreset, DateWindow, TimelineBucket } from '../../utils/analytics';
 import { formatGBP } from '../../utils/commerce';
 import { formatMoney } from '../../utils/currency';
@@ -84,7 +119,59 @@ export interface MaskedPaymentConfig {
     accountReference: string;
     instructions: string;
   };
+  customMethods?: CustomPaymentMethod[];
 }
+
+export const DEFAULT_MASKED_PAYMENT_CONFIG: MaskedPaymentConfig = {
+  stripe: {
+    enabled: false,
+    mode: 'test',
+    publishableKey: '',
+    hasSecretKey: false,
+    secretKeyMasked: '',
+  },
+  paystack: {
+    enabled: false,
+    mode: 'test',
+    publicKey: '',
+    hasSecretKey: false,
+    secretKeyMasked: '',
+  },
+  paypal: {
+    enabled: false,
+    mode: 'sandbox',
+    clientId: '',
+    hasClientSecret: false,
+    clientSecretMasked: '',
+  },
+  bankTransfer: {
+    enabled: true,
+    accountName: 'WEALVANO CLOTHING LTD',
+    bankName: 'International Clearing Bank',
+    accountReference: 'Use your Order Number as payment reference',
+    instructions: 'Transfer the exact order total within 48 hours.',
+  },
+  customMethods: [],
+};
+
+export const DEFAULT_EMAIL_CONFIG_STATUS: EmailProviderPublicStatus = {
+  provider: 'none',
+  enabled: false,
+  fromName: 'WEALVANO CLOTHING',
+  fromEmail: 'support@wealvano.com',
+  replyToEmail: 'support@wealvano.com',
+  sendingDomain: 'wealvano.com',
+  webhookUrl: '',
+  hasApiKey: false,
+  apiKeyMasked: '',
+  dnsChecklist: {
+    spfRecord: 'v=spf1 include:_spf.wealvano-mail.com ~all',
+    dkimRecord: 'wealvano._domainkey TXT "v=DKIM1; k=rsa; p=..."',
+    dmarcRecord: '_dmarc TXT "v=DMARC1; p=quarantine; rua=mailto:support@wealvano.com"',
+    domainVerified: false,
+  },
+  connectionStatus: 'awaiting_configuration',
+};
 
 export const ADMIN_SIDEBAR_GROUPS: Array<{
   group: string;
@@ -181,6 +268,85 @@ export const ADMIN_SIDEBAR_GROUPS: Array<{
   },
 ];
 
+export function renderAdminTabIcon(id: AdminTabId) {
+  const cls = 'w-3.5 h-3.5 shrink-0';
+  switch (id) {
+    case 'overview':
+      return <LayoutDashboard className={cls} />;
+    case 'analytics_summary':
+    case 'visitor_analytics':
+      return <BarChart3 className={cls} />;
+    case 'products':
+      return <ShoppingBag className={cls} />;
+    case 'categories':
+      return <FolderKanban className={cls} />;
+    case 'collections':
+      return <Layers className={cls} />;
+    case 'inventory':
+      return <Boxes className={cls} />;
+    case 'homepage_content':
+      return <Sparkles className={cls} />;
+    case 'banners':
+      return <ImageIcon className={cls} />;
+    case 'socials':
+      return <Share2 className={cls} />;
+    case 'customers_users':
+    case 'customers_profiles':
+      return <Users className={cls} />;
+    case 'customers_activity':
+    case 'traffic':
+      return <Activity className={cls} />;
+    case 'newsletter':
+    case 'email_campaigns':
+    case 'email_templates':
+    case 'email_settings':
+      return <Mail className={cls} />;
+    case 'orders_all':
+    case 'orders_pending':
+    case 'orders_processing':
+    case 'orders_shipped':
+    case 'orders_delivered':
+    case 'orders_cancelled':
+      return <PackageCheck className={cls} />;
+    case 'orders_returns':
+    case 'refund_reports':
+      return <RefreshCcw className={cls} />;
+    case 'revenue':
+    case 'sales_reports':
+    case 'funnel':
+    case 'product_performance':
+      return <TrendingUp className={cls} />;
+    case 'profit_expenses':
+      return <Wallet className={cls} />;
+    case 'transactions':
+    case 'payment_settings':
+      return <CreditCard className={cls} />;
+    case 'abandoned_carts':
+      return <Receipt className={cls} />;
+    case 'segments':
+      return <UserCheck className={cls} />;
+    case 'discounts':
+      return <Percent className={cls} />;
+    case 'wholesale':
+      return <Globe className={cls} />;
+    case 'reports':
+    case 'audit_logs':
+      return <FileSpreadsheet className={cls} />;
+    case 'notifications':
+      return <Bell className={cls} />;
+    case 'store_settings':
+      return <Settings className={cls} />;
+    case 'shipping_settings':
+      return <Truck className={cls} />;
+    case 'admin_users':
+      return <ShieldCheck className={cls} />;
+    case 'permissions':
+      return <Lock className={cls} />;
+    default:
+      return <LayoutDashboard className={cls} />;
+  }
+}
+
 export async function logAdminAction(params: {
   actorEmail: string;
   action: string;
@@ -202,18 +368,50 @@ export async function logAdminAction(params: {
   }
 }
 
+async function normalizeImageForUpload(file: File): Promise<string> {
+  const supported = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.readAsDataURL(file);
+  });
+
+  if (supported.includes(file.type.toLowerCase()) && file.size <= 1.8 * 1024 * 1024) {
+    return rawDataUrl;
+  }
+
+  // Resize/normalize into crisp JPEG so oversized or mobile image formats upload reliably
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxEdge = 1800;
+      const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+      const width = Math.max(1, Math.round((img.width || 800) * scale));
+      const height = Math.max(1, Math.round((img.height || 800) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.86));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
 export async function uploadAdminImage(
   file: File,
   user: User,
   showToast: (m: string) => void
 ): Promise<string | null> {
   try {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Failed to read image'));
-      reader.readAsDataURL(file);
-    });
+    const dataUrl = await normalizeImageForUpload(file);
     const token = await user.getIdToken();
     const res = await fetch('/api/admin/upload-image', {
       method: 'POST',
@@ -266,7 +464,7 @@ export function DateRangeControls({
   window: DateWindow;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 px-3 py-2.5">
+    <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-3.5 py-2.5 shadow-xs">
       <span className="text-[11px] uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400 mr-1">
         Period:
       </span>
@@ -274,11 +472,12 @@ export function DateRangeControls({
         <button
           key={item.id}
           type="button"
+          aria-pressed={preset === item.id}
           onClick={() => onPresetChange(item.id)}
-          className={`px-2.5 py-1 text-[11px] tracking-[0.12em] uppercase transition-colors ${
+          className={`px-2.5 py-1 rounded-lg text-[11px] tracking-[0.1em] uppercase transition-colors ${
             preset === item.id
-              ? 'bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 font-medium'
-              : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+              ? 'bg-indigo-600 dark:bg-indigo-500 text-white font-medium shadow-xs shadow-indigo-600/20'
+              : 'text-neutral-600 dark:text-neutral-300 hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200'
           }`}
         >
           {item.label}
@@ -291,7 +490,7 @@ export function DateRangeControls({
             aria-label="Custom start date"
             value={customStart}
             onChange={(e) => onCustomStartChange(e.target.value)}
-            className="border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2 py-1 text-xs"
+            className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2 py-1 text-xs"
           />
           <span className="text-xs text-neutral-400">to</span>
           <input
@@ -299,7 +498,7 @@ export function DateRangeControls({
             aria-label="Custom end date"
             value={customEnd}
             onChange={(e) => onCustomEndChange(e.target.value)}
-            className="border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2 py-1 text-xs"
+            className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2 py-1 text-xs"
           />
         </div>
       )}
@@ -324,6 +523,7 @@ export function SimpleSvgLineChart({
   formatVal?: (v: number) => string;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const gradId = useId();
   const values = buckets.map((b) => b[metric]);
   const maxVal = Math.max(10, ...values, 0);
   const minVal = Math.min(0, ...values);
@@ -349,9 +549,13 @@ export function SimpleSvgLineChart({
       : '';
 
   const zeroY = h - padY - ((0 - minVal) / range) * (h - padY * 2);
+  const areaD =
+    points.length > 1
+      ? `${pathD} L ${points[points.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${points[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`
+      : '';
 
   return (
-    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5">
+    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
       <div className="flex items-start justify-between gap-2 mb-4">
         <div>
           <h3 className="font-editorial text-xl">{title}</h3>
@@ -360,7 +564,7 @@ export function SimpleSvgLineChart({
           )}
         </div>
         {hoverIdx !== null && points[hoverIdx] && (
-          <span className="text-xs font-mono bg-neutral-100 dark:bg-neutral-800 px-2.5 py-1 tabular-nums">
+          <span className="text-xs font-mono rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1 tabular-nums">
             {points[hoverIdx].label}: {formatVal(points[hoverIdx].value)}
           </span>
         )}
@@ -370,6 +574,12 @@ export function SimpleSvgLineChart({
         <p className="text-xs text-neutral-500 py-10 text-center">No data recorded in period.</p>
       ) : (
         <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-44 overflow-visible">
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#4f46e5" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#4f46e5" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
           <line
             x1={padX}
             y1={zeroY}
@@ -379,13 +589,16 @@ export function SimpleSvgLineChart({
             className="text-neutral-200 dark:text-neutral-800"
             strokeDasharray="3 3"
           />
+          {areaD && <path d={areaD} fill={`url(#${gradId})`} />}
           {pathD && (
             <path
               d={pathD}
               fill="none"
               stroke="currentColor"
-              strokeWidth={2}
-              className="text-neutral-950 dark:text-white"
+              strokeWidth={2.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-indigo-600 dark:text-indigo-400"
             />
           )}
           {points.map((pt, idx) => (
@@ -398,8 +611,9 @@ export function SimpleSvgLineChart({
               <circle
                 cx={pt.x}
                 cy={pt.y}
-                r={hoverIdx === idx ? 5 : 3.2}
-                className="fill-neutral-950 dark:fill-white"
+                r={hoverIdx === idx ? 5.5 : 3.5}
+                className="fill-indigo-600 dark:fill-indigo-400 stroke-white dark:stroke-neutral-900"
+                strokeWidth={1.5}
               />
               <text
                 x={pt.x}
@@ -430,7 +644,7 @@ export function SimpleSvgBarChart({
 }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   return (
-    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5">
+    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
       <div className="mb-4">
         <h3 className="font-editorial text-xl">{title}</h3>
         {subtitle && (
@@ -453,9 +667,9 @@ export function SimpleSvgBarChart({
                     {formatVal(item.value)}
                   </span>
                 </div>
-                <div className="w-full h-2 bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
+                <div className="w-full h-2.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
                   <div
-                    className="h-full bg-neutral-950 dark:bg-white transition-all duration-500"
+                    className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-500"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
@@ -499,7 +713,7 @@ export function SimpleSvgDualLineChart({
   const dOut = outPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 
   return (
-    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5">
+    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div>
           <h3 className="font-editorial text-xl">{title}</h3>
@@ -508,8 +722,8 @@ export function SimpleSvgDualLineChart({
           )}
         </div>
         <div className="flex items-center gap-4 text-[11px] uppercase tracking-[0.12em]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-neutral-950 dark:bg-white inline-block" />
+          <span className="inline-flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
+            <span className="w-3 h-0.5 bg-indigo-600 dark:bg-indigo-400 inline-block" />
             Inflow
           </span>
           <span className="inline-flex items-center gap-1.5 text-neutral-500">
@@ -524,8 +738,8 @@ export function SimpleSvgDualLineChart({
           d={dIn}
           fill="none"
           stroke="currentColor"
-          strokeWidth={2}
-          className="text-neutral-950 dark:text-white"
+          strokeWidth={2.25}
+          className="text-indigo-600 dark:text-indigo-400"
         />
         <path
           d={dOut}

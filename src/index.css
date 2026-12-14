@@ -40,6 +40,33 @@
   will-change: transform;
 }
 
+@keyframes buttonSelectFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.55), inset 0 0 0 999px rgba(99, 102, 241, 0.22);
+  }
+  45% {
+    box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.28), inset 0 0 0 999px rgba(99, 102, 241, 0.14);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0), inset 0 0 0 999px rgba(99, 102, 241, 0);
+  }
+}
+
+.admin-shell button:not(:disabled) {
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+}
+
+.admin-shell button:not(:disabled):hover {
+  border-color: rgba(79, 70, 229, 0.55);
+}
+
+.admin-shell button:not(:disabled):active,
+button.btn-selected-flash:not(:disabled),
+[role="button"].btn-selected-flash {
+  animation: buttonSelectFlash 360ms cubic-bezier(0.16, 1, 0.3, 1);
+  border-color: #4f46e5;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

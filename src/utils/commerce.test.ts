@@ -8,9 +8,12 @@ import {
   getEffectivePrice,
   isBannerActive,
   isProductVisibleToShopper,
+  mergeCatalogProducts,
+  resolveStoreCategories,
   slugify,
   validateDiscountCode,
 } from './commerce';
+import { DEFAULT_CATEGORIES } from '../data/catalogSeed';
 import type { DiscountCode, Product, PromoBanner } from '../types/store';
 
 const sampleProducts: Product[] = [
@@ -239,4 +242,77 @@ test('calculateOrderTotals combines subtotal, discount, and shipping accurately'
 
 test('slugify normalizes product names to URL-safe slugs', () => {
   assert.equal(slugify('WEALVANO Tailored Wool Coat 01'), 'wealvano-tailored-wool-coat-01');
+});
+
+test('mergeCatalogProducts preserves unseeded starter products when a new product is added before full seed', () => {
+  const customProduct: Product = {
+    ...sampleProducts[0],
+    id: 'wlv-custom-1',
+    sku: 'WLV-C-01',
+    name: 'Linen Studio Coat',
+    slug: 'linen-studio-coat',
+  };
+  const editedDefault: Product = {
+    ...sampleProducts[1],
+    name: 'Edited Wool Overcoat',
+  };
+  const merged = mergeCatalogProducts([customProduct, editedDefault], sampleProducts, false);
+  assert.equal(merged.length, 4);
+  assert.equal(merged[0].id, 'wlv-custom-1');
+  assert.equal(merged.find((p) => p.id === 'p2')?.name, 'Edited Wool Overcoat');
+  assert.equal(merged.find((p) => p.id === 'p3')?.id, 'p3');
+
+  const seededOnly = mergeCatalogProducts([customProduct], sampleProducts, true);
+  assert.deepEqual(seededOnly.map((p) => p.id), ['wlv-custom-1']);
+});
+
+test('resolveStoreCategories applies legacy banner fields and preserves custom categories sorted by order', () => {
+  const legacyResolved = resolveStoreCategories(
+    {
+      womenBannerImage: '/custom-women.jpg',
+      womenBannerDescription: 'Updated women copy',
+    },
+    DEFAULT_CATEGORIES
+  );
+  assert.equal(legacyResolved.find((c) => c.key === 'women')?.image, '/custom-women.jpg');
+  assert.equal(legacyResolved.find((c) => c.key === 'women')?.description, 'Updated women copy');
+
+  const customResolved = resolveStoreCategories(
+    {
+      categories: [
+        {
+          id: 'cat-acc',
+          key: 'Accessories & Bags',
+          label: 'Accessories',
+          description: 'Everyday leather goods.',
+          image: '/acc.jpg',
+          enabled: true,
+          displayOrder: 1,
+        },
+        ...DEFAULT_CATEGORIES.map((c, idx) => ({ ...c, displayOrder: idx + 2 })),
+      ],
+    },
+    DEFAULT_CATEGORIES
+  );
+  assert.equal(customResolved[0].key, 'accessories-bags');
+  assert.equal(customResolved[0].label, 'Accessories');
+  assert.equal(customResolved.length, 5);
+
+  const imagelessResolved = resolveStoreCategories(
+    {
+      categories: [
+        {
+          id: 'footwear',
+          key: 'footwear',
+          label: 'Footwear',
+          description: 'Clean everyday footwear.',
+          image: '',
+          enabled: true,
+          displayOrder: 1,
+        },
+      ],
+    },
+    DEFAULT_CATEGORIES
+  );
+  assert.equal(imagelessResolved[0].image, '');
 });

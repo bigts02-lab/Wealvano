@@ -2,11 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'motion/react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
+import { BrandMark } from './components/BrandMark';
 import { SearchOverlay } from './components/SearchOverlay';
 import { CartDrawer } from './components/CartDrawer';
 import { ConsentBanner } from './components/ConsentBanner';
@@ -50,9 +51,68 @@ function RouteLoadingFallback() {
   );
 }
 
+function PageLoadingOverlay({ active }: { active: boolean }) {
+  return (
+    <AnimatePresence>
+      {active && (
+        <motion.div
+          role="status"
+          aria-live="polite"
+          aria-label="Loading page"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.24, ease: 'easeOut' } }}
+          className="fixed inset-0 z-[90] bg-white text-neutral-950 flex flex-col items-center justify-center px-6"
+        >
+          <div className="flex flex-col items-center gap-5">
+            <BrandMark showEmblem />
+            <div className="w-36 h-[1px] bg-neutral-200 overflow-hidden relative">
+              <motion.div
+                initial={{ x: '-100%' }}
+                animate={{ x: '200%' }}
+                transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
+                className="w-1/2 h-full bg-neutral-950"
+              />
+            </div>
+            <p className="text-[10px] tracking-[0.28em] uppercase text-neutral-500">
+              Loading Page
+            </p>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 function StorefrontShell() {
-  const { route, toast, consent } = useStore();
+  const { route, toast, consent, loadingCatalog, isAdmin } = useStore();
   const pathname = route.split('?')[0];
+  const isAdminWorkspace = pathname === '/admin' && isAdmin;
+  const [navigating, setNavigating] = useState(true);
+
+  useEffect(() => {
+    setNavigating(true);
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const timer = window.setTimeout(() => setNavigating(false), reduced ? 160 : 340);
+    return () => window.clearTimeout(timer);
+  }, [route]);
+
+  const handleButtonSelectFlash = (e: React.MouseEvent<HTMLDivElement>) => {
+    const btn = (e.target as HTMLElement | null)?.closest('button, [role="button"]') as HTMLElement | null;
+    if (!btn || btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') {
+      return;
+    }
+    btn.classList.remove('btn-selected-flash');
+    void btn.offsetWidth;
+    btn.classList.add('btn-selected-flash');
+    window.setTimeout(() => {
+      btn.classList.remove('btn-selected-flash');
+    }, 380);
+  };
+
+  const showPageLoader = loadingCatalog || navigating;
 
   const renderPage = () => {
     if (pathname === '/' || pathname === '') return <HomePage />;
@@ -77,20 +137,24 @@ function StorefrontShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-neutral-950">
+    <div
+      onClickCapture={handleButtonSelectFlash}
+      className="min-h-screen flex flex-col bg-white text-neutral-950 overflow-x-clip"
+    >
+      <PageLoadingOverlay active={showPageLoader} />
       <StoreScrollEffects
         isAdminRoute={pathname === '/admin'}
         consentPending={consent === 'pending'}
       />
-      <Header />
-      <SearchOverlay />
-      <CartDrawer />
+      {!isAdminWorkspace && <Header />}
+      {!isAdminWorkspace && <SearchOverlay />}
+      {!isAdminWorkspace && <CartDrawer />}
       <main className="flex-1">
         <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
       </main>
-      <Footer />
-      <RegionSwitchBanner />
-      <ConsentBanner />
+      {!isAdminWorkspace && <Footer />}
+      {!isAdminWorkspace && <RegionSwitchBanner />}
+      {!isAdminWorkspace && <ConsentBanner />}
 
       <AnimatePresence>
         {toast && (

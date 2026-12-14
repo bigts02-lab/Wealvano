@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Download, Plus, Trash2 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../firebase';
+import { db } from '../../firebase';
 import type {
   AbandonedCartRecord,
   AnalyticsEvent,
@@ -192,7 +192,8 @@ export function AdminFinanceAnalyticsTabs({
       await onReloadAdmin();
       showToast('Expense recorded');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'expenses');
+      console.error('Failed to record expense:', err);
+      showToast('Could not record expense');
     } finally {
       setSavingExpense(false);
     }
@@ -241,7 +242,7 @@ export function AdminFinanceAnalyticsTabs({
           <button
             type="button"
             onClick={() => exportOrdersReport(inOrders, 'wealvano-sales-report.csv')}
-            className="px-4 py-2.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase"
+            className="px-4 py-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase hover:border-neutral-950 dark:hover:border-white transition-colors"
           >
             Export CSV
           </button>
@@ -258,19 +259,19 @@ export function AdminFinanceAnalyticsTabs({
         />
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Period Revenue</p>
             <p className="font-editorial text-3xl mt-1">{formatGBP(finance.totalRevenue)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Average Order Value</p>
             <p className="font-editorial text-3xl mt-1">{formatGBP(finance.aov)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Units Sold</p>
             <p className="font-editorial text-3xl mt-1">{finance.totalSalesCount}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Discounts Applied</p>
             <p className="font-editorial text-3xl mt-1">{formatGBP(finance.discountsGiven)}</p>
           </div>
@@ -342,23 +343,23 @@ export function AdminFinanceAnalyticsTabs({
         />
 
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 tabular-nums">
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Revenue</p>
             <p className="font-editorial text-2xl mt-1">{formatGBP(finance.totalRevenue)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Tracked COGS</p>
             <p className="font-editorial text-2xl mt-1">{formatGBP(finance.cogsAmount)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Recorded Expenses</p>
             <p className="font-editorial text-2xl mt-1">{formatGBP(finance.recordedExpenses)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Estimated Gross</p>
             <p className="font-editorial text-2xl mt-1">{formatGBP(finance.estimatedGrossProfit)}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Estimated Net</p>
             <p className="font-editorial text-2xl mt-1">{formatGBP(finance.estimatedNetProfit)}</p>
           </div>
@@ -373,7 +374,7 @@ export function AdminFinanceAnalyticsTabs({
 
         <form
           onSubmit={handleAddExpense}
-          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end shadow-xs"
         >
           <div>
             <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
@@ -384,7 +385,7 @@ export function AdminFinanceAnalyticsTabs({
               onChange={(e) =>
                 setExpenseForm({ ...expenseForm, category: e.target.value as ExpenseRecord['category'] })
               }
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs uppercase"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs uppercase"
             >
               <option value="cogs">COGS / Studio</option>
               <option value="shipping">Shipping</option>
@@ -404,7 +405,7 @@ export function AdminFinanceAnalyticsTabs({
               placeholder="e.g., Courier dispatch batch, Editorial shoot"
               value={expenseForm.description}
               onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             />
           </div>
           <div>
@@ -418,7 +419,7 @@ export function AdminFinanceAnalyticsTabs({
               required
               value={expenseForm.amount}
               onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs tabular-nums"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs tabular-nums"
             />
           </div>
           <div>
@@ -430,20 +431,20 @@ export function AdminFinanceAnalyticsTabs({
               required
               value={expenseForm.date}
               onChange={(e) => setExpenseForm({ ...expenseForm, date: e.target.value })}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             />
           </div>
           <button
             type="submit"
             disabled={savingExpense}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.14em] uppercase"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.14em] uppercase font-medium transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Expense</span>
           </button>
         </form>
 
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden shadow-xs">
           {expenses.length === 0 ? (
             <p className="p-6 text-sm text-neutral-500">No expenses logged yet.</p>
           ) : (
@@ -607,21 +608,21 @@ export function AdminFinanceAnalyticsTabs({
         />
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Total Visits</p>
             <p className="font-editorial text-3xl mt-1">{traffic.totalVisits}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Active Now (10m)</p>
             <p className="font-editorial text-3xl mt-1">{traffic.activeNow}</p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">New / Returning</p>
             <p className="font-editorial text-3xl mt-1">
               {traffic.newVisitors} / {traffic.returningVisitors}
             </p>
           </div>
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 shadow-xs">
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Desktop vs Mobile</p>
             <p className="font-editorial text-3xl mt-1">
               {traffic.desktopPercent}% / {traffic.mobilePercent}%
@@ -636,7 +637,7 @@ export function AdminFinanceAnalyticsTabs({
             buckets={series}
           />
 
-          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-4 shadow-xs">
             <h3 className="font-editorial text-xl">Shopping Conversion Funnel</h3>
             <div className="space-y-3 tabular-nums">
               {funnelStages.map((st) => (
@@ -647,9 +648,9 @@ export function AdminFinanceAnalyticsTabs({
                       {st.count} ({st.pct}%)
                     </span>
                   </div>
-                  <div className="h-2 bg-neutral-100 dark:bg-neutral-800">
+                  <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
                     <div
-                      className="h-full bg-neutral-950 dark:bg-white transition-all"
+                      className="h-full rounded-full bg-indigo-600 transition-all"
                       style={{ width: `${Math.max(2, st.pct)}%` }}
                     />
                   </div>
@@ -680,7 +681,7 @@ export function AdminFinanceAnalyticsTabs({
     return (
       <div className="space-y-6">
         <h2 className="font-editorial text-2xl sm:text-3xl">Product Performance</h2>
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 overflow-x-auto">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-x-auto shadow-xs">
           <table className="w-full text-left text-xs sm:text-sm tabular-nums">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] uppercase text-neutral-500">
@@ -717,21 +718,21 @@ export function AdminFinanceAnalyticsTabs({
           <button
             type="button"
             onClick={() => exportWholesaleReport(enquiries)}
-            className="px-4 py-2.5 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase"
+            className="px-4 py-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs tracking-[0.14em] uppercase hover:border-neutral-950 dark:hover:border-white transition-colors"
           >
             Export Wholesale CSV
           </button>
         </div>
         <div className="space-y-4">
           {enquiries.length === 0 ? (
-            <p className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 text-sm text-neutral-500">
+            <p className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 text-sm text-neutral-500">
               No wholesale enquiries received yet.
             </p>
           ) : (
             enquiries.map((enq) => (
               <div
                 key={enq.id}
-                className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 space-y-3"
+                className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-3 shadow-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -880,7 +881,7 @@ export function AdminFinanceAnalyticsTabs({
         {reportCards.map((card) => (
           <div
             key={card.title}
-            className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 flex flex-col justify-between gap-4"
+            className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 flex flex-col justify-between gap-4 shadow-xs"
           >
             <div>
               <h3 className="font-editorial text-xl">{card.title}</h3>
@@ -889,7 +890,7 @@ export function AdminFinanceAnalyticsTabs({
             <button
               type="button"
               onClick={card.onDownload}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-neutral-950 dark:border-white text-xs tracking-[0.14em] uppercase hover:bg-neutral-950 hover:text-white dark:hover:bg-white dark:hover:text-neutral-950 transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-neutral-950 dark:border-white text-xs tracking-[0.14em] uppercase hover:bg-neutral-950 hover:text-white dark:hover:bg-white dark:hover:text-neutral-950 transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download CSV</span>

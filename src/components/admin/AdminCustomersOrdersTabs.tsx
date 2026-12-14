@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Printer, X } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../firebase';
+import { db } from '../../firebase';
 import type {
   AbandonedCartRecord,
   AnalyticsEvent,
@@ -15,6 +15,7 @@ import type {
   Product,
   ReturnRequest,
   ReturnStatus,
+  SocialLink,
 } from '../../types/store';
 import { toMillis } from '../../utils/analytics';
 import { formatGBP } from '../../utils/commerce';
@@ -43,6 +44,7 @@ export function AdminCustomersOrdersTabs({
   storeName,
   supportEmail,
   taxLabel,
+  socialLinks,
   onReloadAdmin,
   showToast,
 }: {
@@ -70,6 +72,7 @@ export function AdminCustomersOrdersTabs({
   storeName?: string;
   supportEmail?: string;
   taxLabel?: string;
+  socialLinks?: SocialLink[];
   onReloadAdmin: () => Promise<void>;
   showToast: (msg: string) => void;
 }) {
@@ -106,7 +109,9 @@ export function AdminCustomersOrdersTabs({
       customerName: order.customerName,
       order,
       storeName,
+      supportEmail,
       taxLabel,
+      socialLinks,
       baseUrl: window.location.origin,
     });
     try {
@@ -163,7 +168,8 @@ export function AdminCustomersOrdersTabs({
       await onReloadAdmin();
       showToast(`Order ${order.orderNumber} updated`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      console.error('Update order error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to update order');
     }
   };
 
@@ -202,7 +208,8 @@ export function AdminCustomersOrdersTabs({
       await onReloadAdmin();
       showToast('Customer profile updated');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/private/profile`);
+      console.error('Update customer profile error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to save customer profile');
     } finally {
       setSavingProfile(false);
     }
@@ -226,7 +233,8 @@ export function AdminCustomersOrdersTabs({
       await onReloadAdmin();
       showToast(`Return status updated to ${nextStatus.replace('_', ' ')}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `returns/${ret.id}`);
+      console.error('Update return status error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to update return status');
     }
   };
 
@@ -285,13 +293,16 @@ export function AdminCustomersOrdersTabs({
         kind: 'refund_confirmation',
         customerName: ret.customerName,
         order: {
+          ...(linkedOrder || {}),
           orderNumber: ret.orderNumber,
           total: ret.requestedAmount,
           currency: linkedOrder?.currency || 'GBP',
           refundReference: refStr,
         },
         storeName,
+        supportEmail,
         taxLabel,
+        socialLinks,
         baseUrl: window.location.origin,
       });
       await fetch('/api/emails/transactional', {
@@ -648,10 +659,15 @@ export function AdminCustomersOrdersTabs({
                   <button
                     type="button"
                     onClick={async () => {
-                      const next = sub.status === 'subscribed' ? 'unsubscribed' : 'subscribed';
-                      await updateDoc(doc(db, 'newsletterSubscribers', sub.id), { status: next });
-                      await onReloadAdmin();
-                      showToast('Subscriber updated');
+                      try {
+                        const next = sub.status === 'subscribed' ? 'unsubscribed' : 'subscribed';
+                        await updateDoc(doc(db, 'newsletterSubscribers', sub.id), { status: next });
+                        await onReloadAdmin();
+                        showToast('Subscriber updated');
+                      } catch (err) {
+                        console.error('Toggle subscriber error:', err);
+                        showToast('Unable to update subscriber');
+                      }
                     }}
                     className="text-xs uppercase tracking-[0.12em] underline underline-offset-4"
                   >
@@ -660,9 +676,14 @@ export function AdminCustomersOrdersTabs({
                   <button
                     type="button"
                     onClick={async () => {
-                      await deleteDoc(doc(db, 'newsletterSubscribers', sub.id));
-                      await onReloadAdmin();
-                      showToast('Subscriber removed');
+                      try {
+                        await deleteDoc(doc(db, 'newsletterSubscribers', sub.id));
+                        await onReloadAdmin();
+                        showToast('Subscriber removed');
+                      } catch (err) {
+                        console.error('Remove subscriber error:', err);
+                        showToast('Unable to remove subscriber');
+                      }
                     }}
                     className="text-xs uppercase tracking-[0.12em] text-red-600 dark:text-red-400"
                   >

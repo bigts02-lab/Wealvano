@@ -8,10 +8,12 @@ import { SocialLinksBar } from './SocialLinksBar';
 import { StoreRegionPicker } from './StoreRegionPicker';
 
 export function Footer() {
-  const { navigate, showToast, isAdmin, activeStoreName } = useStore();
+  const { navigate, showToast, isAdmin, activeStoreName, activeCategories, consent, route } = useStore();
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [subscribedMessage, setSubscribedMessage] = useState<string | null>(null);
+
+  const hasDockedConsent = consent === 'pending' && !route.startsWith('/admin');
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,13 +43,17 @@ export function Footer() {
 
   return (
     <footer className="bg-neutral-950 text-neutral-100 border-t border-neutral-800">
-      <div className="max-w-[1440px] mx-auto px-6 sm:px-10 py-16 sm:py-20">
+      <div
+        className={`max-w-[1440px] mx-auto px-6 sm:px-10 pt-16 sm:pt-20 ${
+          hasDockedConsent ? 'pb-36 sm:pb-28' : 'pb-16 sm:pb-20'
+        }`}
+      >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 pb-14 border-b border-neutral-800">
           {/* Brand & Newsletter */}
           <div className="lg:col-span-4 space-y-6">
             <BrandMark inverted showEmblem />
             <p className="text-sm text-neutral-400 leading-relaxed max-w-sm">
-              Contemporary fashion and clothing for women, men, girls, and boys.
+              Contemporary fashion and clothing for every wardrobe and daily occasion.
             </p>
 
             <div className="pt-2">
@@ -91,13 +97,13 @@ export function Footer() {
               <ul className="space-y-2.5 text-sm text-neutral-300">
                 {[
                   { label: 'Shop All', to: '/shop' },
-                  { label: 'Women', to: '/shop?category=women' },
-                  { label: 'Men', to: '/shop?category=men' },
-                  { label: 'Girls', to: '/shop?category=girls' },
-                  { label: 'Boys', to: '/shop?category=boys' },
+                  ...activeCategories.slice(0, 6).map((cat) => ({
+                    label: cat.label,
+                    to: `/shop?category=${encodeURIComponent(cat.key)}`,
+                  })),
                   { label: 'New Arrivals', to: '/shop?category=new' },
                 ].map((item) => (
-                  <li key={item.label}>
+                  <li key={item.to}>
                     <button
                       type="button"
                       onClick={() => navigate(item.to)}

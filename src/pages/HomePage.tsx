@@ -10,7 +10,7 @@ import { ResilientImage } from '../components/ResilientImage';
 import { toMillis } from '../utils/analytics';
 
 export function HomePage() {
-  const { siteSettings, visibleProducts, navigate, showToast, activeStoreName } = useStore();
+  const { siteSettings, visibleProducts, activeCategories, navigate, showToast, activeStoreName } = useStore();
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [submittingNewsletter, setSubmittingNewsletter] = useState(false);
   const [newsletterDone, setNewsletterDone] = useState(false);
@@ -54,36 +54,29 @@ export function HomePage() {
     [sortedVisibleProducts]
   );
 
-  const collectionCards = [
-    {
-      key: 'women',
-      title: 'WOMEN',
-      description: siteSettings.womenBannerDescription,
-      image: siteSettings.womenBannerImage,
-      to: '/shop?category=women',
-    },
-    {
-      key: 'men',
-      title: 'MEN',
-      description: siteSettings.menBannerDescription,
-      image: siteSettings.menBannerImage,
-      to: '/shop?category=men',
-    },
-    {
-      key: 'girls',
-      title: 'GIRLS',
-      description: siteSettings.girlsBannerDescription,
-      image: siteSettings.girlsBannerImage,
-      to: '/shop?category=girls',
-    },
-    {
-      key: 'boys',
-      title: 'BOYS',
-      description: siteSettings.boysBannerDescription,
-      image: siteSettings.boysBannerImage,
-      to: '/shop?category=boys',
-    },
-  ];
+  const collectionCards = useMemo(() => {
+    const fallbackImages: Record<string, string> = {
+      women: siteSettings.womenBannerImage,
+      men: siteSettings.menBannerImage,
+      girls: siteSettings.girlsBannerImage,
+      boys: siteSettings.boysBannerImage,
+    };
+    const fallbackDescriptions: Record<string, string> = {
+      women: siteSettings.womenBannerDescription,
+      men: siteSettings.menBannerDescription,
+      girls: siteSettings.girlsBannerDescription,
+      boys: siteSettings.boysBannerDescription,
+    };
+    const hasConfiguredCategories =
+      Array.isArray(siteSettings.categories) && siteSettings.categories.length > 0;
+    return activeCategories.map((cat) => ({
+      key: cat.key,
+      title: cat.label.toUpperCase(),
+      description: cat.description || fallbackDescriptions[cat.key] || `${cat.label} clothing collection`,
+      image: hasConfiguredCategories ? cat.image : cat.image || fallbackImages[cat.key] || '',
+      to: `/shop?category=${encodeURIComponent(cat.key)}`,
+    }));
+  }, [activeCategories, siteSettings]);
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,11 +110,11 @@ export function HomePage() {
       {/* A & B. Full-Screen Campaign Hero */}
       <section
         ref={heroRef}
-        className="relative min-h-[94vh] lg:h-screen w-full overflow-hidden bg-neutral-950 flex flex-col lg:flex-row"
+        className="relative min-h-[92vh] lg:h-screen w-full overflow-hidden bg-neutral-950 flex flex-col lg:flex-row"
       >
         <motion.div
           style={{ y: heroParallaxY, scale: heroParallaxScale }}
-          className="relative h-[52vh] sm:h-[58vh] lg:h-auto lg:absolute lg:inset-0 overflow-hidden shrink-0 will-change-transform"
+          className="relative h-[44vh] sm:h-[56vh] lg:h-auto lg:absolute lg:inset-0 overflow-hidden shrink-0 will-change-transform"
         >
           <ResilientImage
             src={siteSettings.heroImage}
@@ -133,7 +126,7 @@ export function HomePage() {
           <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/15 to-black/45 lg:bg-gradient-to-r lg:from-black/75 lg:via-black/20 lg:to-transparent" />
         </motion.div>
 
-        <div className="relative z-10 -mt-10 pt-10 lg:mt-0 lg:w-[440px] xl:w-[490px] lg:h-full bg-neutral-950 lg:bg-neutral-950/92 text-white flex flex-col justify-end lg:justify-between px-6 sm:px-10 lg:px-12 pb-12 lg:py-24 lg:border-r lg:border-white/10">
+        <div className="relative z-10 -mt-8 pt-7 lg:mt-0 lg:w-[440px] xl:w-[490px] lg:h-full bg-neutral-950 lg:bg-neutral-950/92 text-white flex flex-col justify-end lg:justify-between px-6 sm:px-10 lg:px-12 pb-28 sm:pb-16 lg:py-24 lg:border-r lg:border-white/10">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -145,12 +138,12 @@ export function HomePage() {
             </p>
           </motion.div>
 
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             <motion.p
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="text-[11px] tracking-[0.26em] uppercase text-neutral-300 lg:hidden"
+              className="text-[10px] sm:text-[11px] tracking-[0.26em] uppercase text-neutral-300 lg:hidden"
             >
               {siteSettings.heroSeason || 'Collection 01'}
             </motion.p>
@@ -160,10 +153,10 @@ export function HomePage() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
             >
-              <p className="text-xs tracking-[0.3em] uppercase text-neutral-300 mb-3">
+              <p className="text-[11px] sm:text-xs tracking-[0.3em] uppercase text-neutral-300 mb-2 sm:mb-3">
                 {activeStoreName}
               </p>
-              <h1 className="font-editorial text-4xl sm:text-5xl xl:text-[3.5rem] leading-[1.05] font-normal text-white">
+              <h1 className="font-editorial text-[2.2rem] sm:text-5xl xl:text-[3.5rem] leading-[1.05] font-normal text-white">
                 {siteSettings.heroHeadline}
               </h1>
             </motion.div>
@@ -181,12 +174,12 @@ export function HomePage() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.55, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-              className="pt-2"
+              className="pt-1 sm:pt-2"
             >
               <button
                 type="button"
                 onClick={() => navigate(siteSettings.heroButtonTarget || '/shop')}
-                className="inline-flex items-center gap-3 px-7 py-3.5 bg-white text-neutral-950 text-xs font-medium tracking-[0.2em] uppercase hover:bg-neutral-200 transition-colors"
+                className="inline-flex items-center gap-3 px-6 sm:px-7 py-3 sm:py-3.5 bg-white text-neutral-950 text-xs font-medium tracking-[0.2em] uppercase hover:bg-neutral-200 transition-colors"
               >
                 <span>{siteSettings.heroButtonText || 'EXPLORE COLLECTION'}</span>
                 <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
@@ -195,11 +188,13 @@ export function HomePage() {
           </div>
 
           <div className="hidden lg:flex items-center justify-between text-[11px] tracking-[0.2em] uppercase text-neutral-400 pt-8 border-t border-white/10">
-            <span>Women · Men · Girls · Boys</span>
+            <span className="truncate pr-3">
+              {activeCategories.map((c) => c.label).join(' · ') || 'Women · Men · Girls · Boys'}
+            </span>
             <button
               type="button"
               onClick={() => navigate('/collections')}
-              className="text-white hover:underline underline-offset-4"
+              className="text-white hover:underline underline-offset-4 shrink-0"
             >
               Lookbook 01
             </button>
@@ -247,22 +242,48 @@ export function HomePage() {
               className="group text-left flex flex-col focus-visible:outline-2 focus-visible:outline-neutral-950"
             >
               <div className="relative aspect-[3/4] w-full bg-neutral-100 overflow-hidden mb-4">
-                <ResilientImage
-                  src={col.image}
-                  alt={`${col.title} collection`}
-                  fallbackLabel={col.title}
-                  className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.045]"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity" />
-                <div className="absolute bottom-5 left-5 right-5 flex items-center justify-between text-white">
-                  <span className="font-editorial text-2xl tracking-[0.14em] uppercase">
-                    {col.title}
-                  </span>
-                  <ArrowRight
-                    className="w-4 h-4 transform group-hover:translate-x-1 transition-transform"
-                    strokeWidth={1.5}
-                  />
-                </div>
+                {col.image ? (
+                  <>
+                    <ResilientImage
+                      src={col.image}
+                      alt={`${col.title} collection`}
+                      fallbackLabel={col.title}
+                      className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.045]"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity" />
+                    <div className="absolute bottom-5 left-5 right-5 flex items-center justify-between text-white">
+                      <span className="font-editorial text-2xl tracking-[0.14em] uppercase">
+                        {col.title}
+                      </span>
+                      <ArrowRight
+                        className="w-4 h-4 transform group-hover:translate-x-1 transition-transform"
+                        strokeWidth={1.5}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-neutral-850 to-neutral-950 text-white p-6 flex flex-col justify-between transition-transform duration-700 ease-out group-hover:scale-[1.02]">
+                    <div className="flex items-center justify-between text-[10px] tracking-[0.24em] uppercase text-neutral-400">
+                      <span>{activeStoreName}</span>
+                      <span>Collection</span>
+                    </div>
+                    <div className="border border-white/15 py-10 px-4 text-center space-y-2 bg-white/[0.02]">
+                      <span className="inline-flex items-center justify-center w-10 h-10 border border-white/25 font-editorial text-lg">
+                        {col.title.charAt(0)}
+                      </span>
+                      <p className="font-editorial text-3xl tracking-[0.12em] uppercase">
+                        {col.title}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between text-xs tracking-[0.18em] uppercase text-neutral-200">
+                      <span>Explore Edit</span>
+                      <ArrowRight
+                        className="w-4 h-4 transform group-hover:translate-x-1 transition-transform"
+                        strokeWidth={1.5}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
               <p className="text-sm text-neutral-600 leading-relaxed pr-2">
                 {col.description}

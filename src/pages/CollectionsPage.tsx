@@ -8,7 +8,7 @@ import { ProductCarousel } from '../components/ProductCarousel';
 import { ResilientImage } from '../components/ResilientImage';
 
 export function CollectionsPage() {
-  const { siteSettings, visibleProducts, navigate, activeStoreName } = useStore();
+  const { siteSettings, visibleProducts, activeCategories, navigate, activeStoreName } = useStore();
   const [selectedGroup, setSelectedGroup] = useState<'all' | CategoryKey>('all');
   const piecesRef = useRef<HTMLElement>(null);
   const heroLineupRef = useRef<HTMLElement>(null);
@@ -24,25 +24,51 @@ export function CollectionsPage() {
       ? visibleProducts
       : visibleProducts.filter((p) => p.category === selectedGroup);
 
-  const womenList = useMemo(
-    () => visibleProducts.filter((p) => p.category === 'women'),
-    [visibleProducts]
-  );
-  const menList = useMemo(
-    () => visibleProducts.filter((p) => p.category === 'men'),
-    [visibleProducts]
-  );
-  const girlsList = useMemo(
-    () => visibleProducts.filter((p) => p.category === 'girls'),
-    [visibleProducts]
-  );
-  const boysList = useMemo(
-    () => visibleProducts.filter((p) => p.category === 'boys'),
-    [visibleProducts]
-  );
+  const chapterItems = useMemo(() => {
+    const fallbackImages: Record<string, string> = {
+      women: siteSettings.womenBannerImage,
+      men: siteSettings.menBannerImage,
+      girls: siteSettings.girlsBannerImage,
+      boys: siteSettings.boysBannerImage,
+    };
+    const fallbackDescriptions: Record<string, string> = {
+      women: siteSettings.womenBannerDescription,
+      men: siteSettings.menBannerDescription,
+      girls: siteSettings.girlsBannerDescription,
+      boys: siteSettings.boysBannerDescription,
+    };
+    const hasConfiguredCategories =
+      Array.isArray(siteSettings.categories) && siteSettings.categories.length > 0;
+    return activeCategories.map((cat) => ({
+      cat: cat.key as CategoryKey,
+      title: cat.label,
+      caption: cat.description || fallbackDescriptions[cat.key] || `${cat.label} collection`,
+      image: hasConfiguredCategories ? cat.image : cat.image || fallbackImages[cat.key] || '',
+      products: visibleProducts.filter((p) => p.category === cat.key),
+    }));
+  }, [activeCategories, siteSettings, visibleProducts]);
 
   const scrollToPieces = () => {
     piecesRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const toRoman = (num: number): string => {
+    const romans: Array<[number, string]> = [
+      [10, 'X'],
+      [9, 'IX'],
+      [5, 'V'],
+      [4, 'IV'],
+      [1, 'I'],
+    ];
+    let n = Math.max(1, num);
+    let out = '';
+    for (const [val, sym] of romans) {
+      while (n >= val) {
+        out += sym;
+        n -= val;
+      }
+    }
+    return out;
   };
 
   return (
@@ -132,34 +158,9 @@ export function CollectionsPage() {
         </div>
 
         <div className="flex gap-5 overflow-x-auto pb-4 snap-x snap-mandatory">
-          {[
-            {
-              title: 'Women',
-              caption: siteSettings.womenBannerDescription,
-              image: siteSettings.womenBannerImage,
-              cat: 'women' as CategoryKey,
-            },
-            {
-              title: 'Men',
-              caption: siteSettings.menBannerDescription,
-              image: siteSettings.menBannerImage,
-              cat: 'men' as CategoryKey,
-            },
-            {
-              title: 'Girls',
-              caption: siteSettings.girlsBannerDescription,
-              image: siteSettings.girlsBannerImage,
-              cat: 'girls' as CategoryKey,
-            },
-            {
-              title: 'Boys',
-              caption: siteSettings.boysBannerDescription,
-              image: siteSettings.boysBannerImage,
-              cat: 'boys' as CategoryKey,
-            },
-          ].map((chapter, idx) => (
+          {chapterItems.map((chapter, idx) => (
             <motion.button
-              key={chapter.title}
+              key={chapter.cat}
               type="button"
               initial={{ opacity: 0.92, y: 16 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -172,12 +173,31 @@ export function CollectionsPage() {
               className="snap-start shrink-0 w-[75vw] sm:w-[320px] lg:w-[360px] text-left group"
             >
               <div className="aspect-[3/4] bg-neutral-100 overflow-hidden mb-3">
-                <ResilientImage
-                  src={chapter.image}
-                  alt={chapter.title}
-                  fallbackLabel={chapter.title}
-                  className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-700"
-                />
+                {chapter.image ? (
+                  <ResilientImage
+                    src={chapter.image}
+                    alt={chapter.title}
+                    fallbackLabel={chapter.title}
+                    className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-700"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-neutral-900 via-neutral-850 to-neutral-950 text-white p-6 flex flex-col justify-between group-hover:scale-[1.02] transition-transform duration-700">
+                    <span className="text-[10px] tracking-[0.22em] uppercase text-neutral-400">
+                      {activeStoreName}
+                    </span>
+                    <div className="border border-white/15 py-10 px-4 text-center space-y-2 bg-white/[0.02]">
+                      <span className="inline-flex items-center justify-center w-9 h-9 border border-white/25 font-editorial text-base">
+                        {chapter.title.charAt(0).toUpperCase()}
+                      </span>
+                      <p className="font-editorial text-2xl tracking-[0.12em] uppercase">
+                        {chapter.title}
+                      </p>
+                    </div>
+                    <span className="text-[11px] tracking-[0.18em] uppercase text-neutral-300">
+                      View Chapter &rarr;
+                    </span>
+                  </div>
+                )}
               </div>
               <p className="font-editorial text-2xl text-neutral-950">{chapter.title}</p>
               <p className="text-xs text-neutral-500 mt-1 line-clamp-2">{chapter.caption}</p>
@@ -186,43 +206,23 @@ export function CollectionsPage() {
         </div>
       </section>
 
-      {/* Dedicated Collection Sliders: Women, Men, Girls, Boys */}
-      <div className="border-b border-neutral-100">
-        <ProductCarousel
-          eyebrow="Chapter I"
-          title="Women’s Collection"
-          products={womenList}
-          viewAllTo="/shop?category=women"
-          autoPlay={false}
-        />
-      </div>
-      <div className="border-b border-neutral-100">
-        <ProductCarousel
-          eyebrow="Chapter II"
-          title="Men’s Collection"
-          products={menList}
-          viewAllTo="/shop?category=men"
-          autoPlay={false}
-        />
-      </div>
-      <div className="border-b border-neutral-100">
-        <ProductCarousel
-          eyebrow="Chapter III"
-          title="Girls’ Collection"
-          products={girlsList}
-          viewAllTo="/shop?category=girls"
-          autoPlay={false}
-        />
-      </div>
-      <div className="border-b border-neutral-200">
-        <ProductCarousel
-          eyebrow="Chapter IV"
-          title="Boys’ Collection"
-          products={boysList}
-          viewAllTo="/shop?category=boys"
-          autoPlay={false}
-        />
-      </div>
+      {/* Dedicated Collection Sliders across enabled categories */}
+      {chapterItems
+        .filter((chapter) => chapter.products.length > 0)
+        .map((chapter, idx, arr) => (
+          <div
+            key={chapter.cat}
+            className={idx === arr.length - 1 ? 'border-b border-neutral-200' : 'border-b border-neutral-100'}
+          >
+            <ProductCarousel
+              eyebrow={`Chapter ${toRoman(idx + 1)}`}
+              title={`${chapter.title} Collection`}
+              products={chapter.products}
+              viewAllTo={`/shop?category=${encodeURIComponent(chapter.cat)}`}
+              autoPlay={false}
+            />
+          </div>
+        ))}
 
       {/* Revealed Collection Pieces Grid Below */}
       <section ref={piecesRef} className="max-w-[1440px] mx-auto px-6 sm:px-10 py-20">
@@ -237,18 +237,29 @@ export function CollectionsPage() {
           </div>
 
           <div className="flex flex-wrap gap-4 border-b border-neutral-200">
-            {(['all', 'women', 'men', 'girls', 'boys'] as const).map((group) => (
+            <button
+              type="button"
+              onClick={() => setSelectedGroup('all')}
+              className={`pb-2.5 text-xs tracking-[0.16em] uppercase border-b-2 transition-colors ${
+                selectedGroup === 'all'
+                  ? 'border-neutral-950 text-neutral-950 font-medium'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-950'
+              }`}
+            >
+              All Looks
+            </button>
+            {activeCategories.map((cat) => (
               <button
-                key={group}
+                key={cat.key}
                 type="button"
-                onClick={() => setSelectedGroup(group)}
+                onClick={() => setSelectedGroup(cat.key as CategoryKey)}
                 className={`pb-2.5 text-xs tracking-[0.16em] uppercase border-b-2 transition-colors ${
-                  selectedGroup === group
+                  selectedGroup === cat.key
                     ? 'border-neutral-950 text-neutral-950 font-medium'
                     : 'border-transparent text-neutral-500 hover:text-neutral-950'
                 }`}
               >
-                {group === 'all' ? 'All Looks' : group}
+                {cat.label}
               </button>
             ))}
           </div>

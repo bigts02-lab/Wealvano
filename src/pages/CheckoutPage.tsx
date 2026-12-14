@@ -82,6 +82,7 @@ export function CheckoutPage() {
     serverMessage: string;
     authorizationUrl?: string;
     bankInstructions?: PublicPaymentMethods['bankTransfer'];
+    customInstructions?: { name: string; accountDetails?: string; instructions?: string };
   } | null>(null);
 
   useEffect(() => {
@@ -153,7 +154,12 @@ export function CheckoutPage() {
           else if (data.stripe.enabled) setSelectedProvider('stripe');
           else if (data.paystack.enabled) setSelectedProvider('paystack');
           else if (data.paypal.enabled) setSelectedProvider('paypal');
-          else setSelectedProvider('bank_transfer');
+          else if (data.bankTransfer.enabled) setSelectedProvider('bank_transfer');
+          else if (data.customMethods && data.customMethods.length > 0) {
+            setSelectedProvider(`custom:${data.customMethods[0].id}`);
+          } else {
+            setSelectedProvider('bank_transfer');
+          }
         }
       } catch {
         // ignore
@@ -273,6 +279,17 @@ export function CheckoutPage() {
         icon: Landmark,
       });
     }
+    if (paymentMethods?.customMethods && paymentMethods.customMethods.length > 0) {
+      paymentMethods.customMethods.forEach((m) => {
+        if (!m.enabled) return;
+        list.push({
+          id: `custom:${m.id}`,
+          title: m.name,
+          subtitle: m.description || 'Complete payment using this method',
+          icon: Wallet,
+        });
+      });
+    }
     return list;
   }, [paymentMethods]);
 
@@ -367,6 +384,7 @@ export function CheckoutPage() {
         paymentReference?: string;
         authorizationUrl?: string;
         instructions?: PublicPaymentMethods['bankTransfer'];
+        customInstructions?: { name: string; accountDetails?: string; instructions?: string };
         message?: string;
       };
 
@@ -435,7 +453,9 @@ export function CheckoutPage() {
         customerName: customerName.trim(),
         order: { ...orderPayload, id: orderId },
         storeName: activeStoreName,
+        supportEmail: siteSettings.storeSupportEmail,
         taxLabel,
+        socialLinks: siteSettings.socialLinks,
         baseUrl: window.location.origin,
       });
       void fetch('/api/emails/transactional', {
@@ -454,6 +474,7 @@ export function CheckoutPage() {
         serverMessage: payData.message || 'Order recorded.',
         authorizationUrl: payData.authorizationUrl,
         bankInstructions: payData.instructions,
+        customInstructions: payData.customInstructions,
       });
       showToast(`Order ${orderNumber} recorded`);
     } catch (err) {
@@ -464,7 +485,7 @@ export function CheckoutPage() {
   };
 
   if (confirmedOrder) {
-    const { order, serverMessage, authorizationUrl, bankInstructions } = confirmedOrder;
+    const { order, serverMessage, authorizationUrl, bankInstructions, customInstructions } = confirmedOrder;
     const ordCur = order.currency || 'GBP';
     return (
       <div className="bg-white text-neutral-950 pt-28 pb-24 min-h-screen px-6 sm:px-10">
@@ -520,6 +541,23 @@ export function CheckoutPage() {
               <p>Bank: {bankInstructions.bankName}</p>
               <p>Reference: {order.orderNumber} ({order.paymentReference})</p>
               <p className="text-xs text-neutral-600 pt-1">{bankInstructions.instructions}</p>
+            </div>
+          )}
+
+          {customInstructions && (
+            <div className="border border-neutral-950 p-5 mb-8 space-y-2 text-sm">
+              <p className="text-xs tracking-[0.18em] uppercase font-semibold">
+                {customInstructions.name} Instructions
+              </p>
+              {customInstructions.accountDetails && (
+                <p className="font-mono text-xs">{customInstructions.accountDetails}</p>
+              )}
+              {order.paymentReference && (
+                <p>Reference: {order.orderNumber} ({order.paymentReference})</p>
+              )}
+              {customInstructions.instructions && (
+                <p className="text-xs text-neutral-600 pt-1">{customInstructions.instructions}</p>
+              )}
             </div>
           )}
 

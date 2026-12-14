@@ -1,4 +1,10 @@
-import type { Product, PromoBanner, SiteSettings, SocialLink } from '../types/store';
+import type {
+  Product,
+  PromoBanner,
+  SiteSettings,
+  SocialLink,
+  StoreCategoryConfig,
+} from '../types/store';
 
 export const DEFAULT_SOCIAL_LINKS: SocialLink[] = [
   {
@@ -75,6 +81,49 @@ export const DEFAULT_SOCIAL_LINKS: SocialLink[] = [
   },
 ];
 
+export const DEFAULT_CATEGORIES: StoreCategoryConfig[] = [
+  {
+    id: 'cat-women',
+    key: 'women',
+    label: 'Women',
+    description: 'Discover styles for everyday wear and special occasions.',
+    image: '/assets/aistudio/C7AC0602-1C1F-4F0E-BDFE-2EBFB0F04630_d0bcd426.jpeg',
+    enabled: true,
+    displayOrder: 1,
+    isSystem: true,
+  },
+  {
+    id: 'cat-men',
+    key: 'men',
+    label: 'Men',
+    description: 'Explore clothing for different looks and occasions.',
+    image: '/src/assets/images/wealvano_men_editorial_1796976666126.jpg',
+    enabled: true,
+    displayOrder: 2,
+    isSystem: true,
+  },
+  {
+    id: 'cat-girls',
+    key: 'girls',
+    label: 'Girls',
+    description: 'Discover styles for everyday moments and special outings.',
+    image: '/src/assets/images/wealvano_girls_editorial_1796976664638.jpg',
+    enabled: true,
+    displayOrder: 3,
+    isSystem: true,
+  },
+  {
+    id: 'cat-boys',
+    key: 'boys',
+    label: 'Boys',
+    description: 'Explore clothing for everyday activities and beyond.',
+    image: '/src/assets/images/wealvano_boys_editorial_1796976666910.jpg',
+    enabled: true,
+    displayOrder: 4,
+    isSystem: true,
+  },
+];
+
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   heroImage: '/src/assets/images/wealvano_hero_campaign_1796976664841.jpg',
   heroSeason: 'Collection 01 · Contemporary Wardrobe',
@@ -96,6 +145,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   girlsBannerDescription: 'Discover styles for everyday moments and special outings.',
   boysBannerImage: '/src/assets/images/wealvano_boys_editorial_1796976666910.jpg',
   boysBannerDescription: 'Explore clothing for everyday activities and beyond.',
+  categories: DEFAULT_CATEGORIES,
   creativeCollectionImage: '/assets/aistudio/image_aa2537ad.jpeg',
   creativeCollectionTitle: 'Form & Lineup',
   creativeCollectionNumber: '01',

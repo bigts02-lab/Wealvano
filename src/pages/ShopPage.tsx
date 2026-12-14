@@ -11,6 +11,8 @@ import { StoreRegionPicker } from '../components/StoreRegionPicker';
 export function ShopPage() {
   const {
     visibleProducts,
+    categories,
+    activeCategories,
     route,
     navigate,
     activeStoreName,
@@ -89,19 +91,19 @@ export function ShopPage() {
     getProductRegionPricing,
   ]);
 
-  const categoryTabs: Array<{ id: ShopFilterState['category']; label: string }> = [
-    { id: 'all', label: 'All Pieces' },
-    { id: 'women', label: 'Women' },
-    { id: 'men', label: 'Men' },
-    { id: 'girls', label: 'Girls' },
-    { id: 'boys', label: 'Boys' },
-    { id: 'new', label: 'New Arrivals' },
-    { id: 'sale', label: 'Sale' },
-  ];
+  const categoryTabs = useMemo<Array<{ id: ShopFilterState['category']; label: string }>>(
+    () => [
+      { id: 'all', label: 'All Pieces' },
+      ...activeCategories.map((c) => ({ id: c.key as CategoryKey, label: c.label })),
+      { id: 'new', label: 'New Arrivals' },
+      { id: 'sale', label: 'Sale' },
+    ],
+    [activeCategories]
+  );
 
   const handleCategoryChange = (cat: ShopFilterState['category']) => {
     setCategory(cat);
-    navigate(cat === 'all' ? '/shop' : `/shop?category=${cat}`);
+    navigate(cat === 'all' ? '/shop' : `/shop?category=${encodeURIComponent(cat)}`);
   };
 
   const resetFilters = () => {
@@ -121,15 +123,14 @@ export function ShopPage() {
     (maxPrice !== null ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0);
 
-  const categoryTitles: Record<CategoryKey | 'all' | 'new' | 'sale', string> = {
-    all: 'Shop All Clothing',
-    women: 'Women Collection',
-    men: 'Men Collection',
-    girls: 'Girls Collection',
-    boys: 'Boys Collection',
-    new: 'New Arrivals',
-    sale: 'Seasonal Sale',
-  };
+  const resolvedTitle = useMemo(() => {
+    if (category === 'all') return 'Shop All Clothing';
+    if (category === 'new') return 'New Arrivals';
+    if (category === 'sale') return 'Seasonal Sale';
+    const matched = categories.find((c) => c.key === category);
+    if (matched) return `${matched.label} Collection`;
+    return `${String(category).charAt(0).toUpperCase()}${String(category).slice(1)} Collection`;
+  }, [category, categories]);
 
   return (
     <div className="bg-white text-neutral-950 pt-16 sm:pt-20 pb-24 min-h-screen">
@@ -149,7 +150,7 @@ export function ShopPage() {
           </p>
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <h1 className="font-editorial text-4xl sm:text-5xl text-neutral-950">
-              {categoryTitles[category]}
+              {resolvedTitle}
             </h1>
             <p className="text-[11px] tracking-[0.2em] uppercase text-neutral-500 tabular-nums">
               {filteredProducts.length} {filteredProducts.length === 1 ? 'Piece' : 'Pieces'}

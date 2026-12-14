@@ -25,6 +25,9 @@ test('Dirty Dozen #2: admin verification mandates email_verified == true for bot
   assert.match(rulesContent, /data\.priceNgn <= 50000000/);
   assert.match(rulesContent, /data\.taxRatePercent <= 50/);
   assert.match(rulesContent, /data\.defaultStoreRegion in \['NG', 'GB', 'US', 'EU', 'CA'\]/);
+  assert.match(rulesContent, /data\.category\.matches\('\^\[a-z0-9-\]\+\$'\)/);
+  assert.match(rulesContent, /data\.categories\.size\(\) <= 30/);
+  assert.match(rulesContent, /data\.adminMenuOrder\.size\(\) <= 15/);
 });
 
 test('Dirty Dozen #4, #8, #9, #10: list queries enforce ownership or admin across sensitive collections', () => {

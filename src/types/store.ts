@@ -1,4 +1,16 @@
-export type CategoryKey = 'women' | 'men' | 'girls' | 'boys';
+export type DefaultCategoryKey = 'women' | 'men' | 'girls' | 'boys';
+export type CategoryKey = DefaultCategoryKey | (string & {});
+
+export interface StoreCategoryConfig {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  image: string;
+  enabled: boolean;
+  displayOrder: number;
+  isSystem?: boolean;
+}
 
 export type OrderStatus =
   | 'pending'
@@ -91,6 +103,11 @@ export interface SocialLink {
   displayOrder: number;
 }
 
+export interface AdminMenuGroupOrder {
+  group: string;
+  itemIds: string[];
+}
+
 export interface SiteSettings {
   heroImage: string;
   heroSeason: string;
@@ -111,6 +128,7 @@ export interface SiteSettings {
   girlsBannerDescription: string;
   boysBannerImage: string;
   boysBannerDescription: string;
+  categories?: StoreCategoryConfig[];
   creativeCollectionImage: string;
   creativeCollectionTitle: string;
   creativeCollectionNumber: string;
@@ -135,6 +153,7 @@ export interface SiteSettings {
   abandonedCartDelay2Hours?: number;
   abandonedCartDelay3Hours?: number;
   abandonedCartEnabled?: boolean;
+  adminMenuOrder?: AdminMenuGroupOrder[];
   updatedAt?: unknown;
 }
 
@@ -455,6 +474,15 @@ export interface AdminAuditLog {
   createdAt?: unknown;
 }
 
+export interface CustomPaymentMethod {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  accountDetails: string;
+  enabled: boolean;
+}
+
 export interface PublicPaymentMethods {
   stripe: { enabled: boolean; mode: 'test' | 'live'; publishableKey: string };
   paystack: { enabled: boolean; mode: 'test' | 'live'; publicKey: string };
@@ -466,6 +494,7 @@ export interface PublicPaymentMethods {
     accountReference: string;
     instructions: string;
   };
+  customMethods?: CustomPaymentMethod[];
 }
 
 export type EmailProviderType = 'none' | 'resend' | 'sendgrid' | 'postmark' | 'custom_webhook';

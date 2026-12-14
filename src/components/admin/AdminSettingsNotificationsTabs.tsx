@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Eye, EyeOff, KeyRound, Trash2, Upload } from 'lucide-react';
-import { ADMIN_EMAIL, ADMIN_EMAILS, db, handleFirestoreError, OperationType } from '../../firebase';
+import { Eye, EyeOff, KeyRound, Plus, Trash2, Upload } from 'lucide-react';
+import { ADMIN_EMAIL, ADMIN_EMAILS, db } from '../../firebase';
+import { DEFAULT_SITE_SETTINGS } from '../../data/catalogSeed';
 import { useStore } from '../../context/StoreContext';
 import type {
   AdminAuditLog,
   AdminNotification,
   BrandDisplayMode,
+  CustomPaymentMethod,
   EmailProviderPublicStatus,
   EmailProviderType,
   OrderRecord,
@@ -19,9 +21,12 @@ import type {
 } from '../../types/store';
 import { DEFAULT_FX_RATES, STORE_REGION_LIST } from '../../utils/currency';
 import { toMillis } from '../../utils/analytics';
+import { buildFirestoreSiteSettingsPayload, slugify } from '../../utils/commerce';
 import { BrandMark } from '../BrandMark';
 import {
   type AdminTabId,
+  DEFAULT_EMAIL_CONFIG_STATUS,
+  DEFAULT_MASKED_PAYMENT_CONFIG,
   logAdminAction,
   type MaskedPaymentConfig,
   uploadAdminImage,
@@ -33,6 +38,8 @@ export function AdminSettingsNotificationsTabs({
   siteSettings,
   paymentConfig,
   emailConfig,
+  paymentLoadError,
+  emailLoadError,
   notifications,
   auditLogs,
   products,
@@ -58,6 +65,8 @@ export function AdminSettingsNotificationsTabs({
   siteSettings: SiteSettings;
   paymentConfig: MaskedPaymentConfig | null;
   emailConfig: EmailProviderPublicStatus | null;
+  paymentLoadError?: string | null;
+  emailLoadError?: string | null;
   notifications: AdminNotification[];
   auditLogs: AdminAuditLog[];
   products: Product[];
@@ -113,20 +122,49 @@ export function AdminSettingsNotificationsTabs({
   }, [siteSettings]);
 
   // Payment config state
-  const [payDraft, setPayDraft] = useState<MaskedPaymentConfig | null>(paymentConfig);
+  const [payDraft, setPayDraft] = useState<MaskedPaymentConfig>(
+    () => paymentConfig || DEFAULT_MASKED_PAYMENT_CONFIG
+  );
   const [secretInputs, setSecretInputs] = useState({
     stripeSecret: '',
     paystackSecret: '',
     paypalSecret: '',
   });
   const [savingPayments, setSavingPayments] = useState(false);
+  const [customMethodFormOpen, setCustomMethodFormOpen] = useState(false);
+  const [editingCustomMethodId, setEditingCustomMethodId] = useState<string | null>(null);
+  const [customMethodForm, setCustomMethodForm] = useState({
+    name: '',
+    description: '',
+    accountDetails: '',
+    instructions: '',
+    enabled: true,
+  });
+
+  useEffect(() => {
+    if (paymentConfig) {
+      setPayDraft({
+        ...DEFAULT_MASKED_PAYMENT_CONFIG,
+        ...paymentConfig,
+        customMethods: paymentConfig.customMethods || [],
+      });
+    }
+  }, [paymentConfig]);
 
   // Email provider state
-  const [emailDraft, setEmailDraft] = useState<EmailProviderPublicStatus | null>(emailConfig);
+  const [emailDraft, setEmailDraft] = useState<EmailProviderPublicStatus>(
+    () => emailConfig || DEFAULT_EMAIL_CONFIG_STATUS
+  );
   const [emailApiKeyInput, setEmailApiKeyInput] = useState('');
   const [testEmailTo, setTestEmailTo] = useState(actorEmail);
   const [savingEmail, setSavingEmail] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
+
+  useEffect(() => {
+    if (emailConfig) {
+      setEmailDraft(emailConfig);
+    }
+  }, [emailConfig]);
 
   // Admin UIDs & Password Change
   const { changePassword } = useStore();
@@ -156,7 +194,7 @@ export function AdminSettingsNotificationsTabs({
           <button
             type="button"
             onClick={() => onNavigateTab('orders_pending')}
-            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 hover:border-neutral-950 dark:hover:border-white"
+            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 hover:border-indigo-500 transition-colors shadow-xs"
           >
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Pending Orders</p>
             <p className="font-editorial text-3xl mt-1">{pendingOrders.length}</p>
@@ -164,7 +202,7 @@ export function AdminSettingsNotificationsTabs({
           <button
             type="button"
             onClick={() => onNavigateTab('orders_returns')}
-            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 hover:border-neutral-950 dark:hover:border-white"
+            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 hover:border-indigo-500 transition-colors shadow-xs"
           >
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Open Returns</p>
             <p className="font-editorial text-3xl mt-1">{openReturns.length}</p>
@@ -172,7 +210,7 @@ export function AdminSettingsNotificationsTabs({
           <button
             type="button"
             onClick={() => onNavigateTab('inventory')}
-            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 hover:border-neutral-950 dark:hover:border-white"
+            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 hover:border-indigo-500 transition-colors shadow-xs"
           >
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">Low / Out Stock</p>
             <p className="font-editorial text-3xl mt-1">
@@ -182,14 +220,14 @@ export function AdminSettingsNotificationsTabs({
           <button
             type="button"
             onClick={() => onNavigateTab('wholesale')}
-            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 hover:border-neutral-950 dark:hover:border-white"
+            className="text-left bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 hover:border-indigo-500 transition-colors shadow-xs"
           >
             <p className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">New Wholesale</p>
             <p className="font-editorial text-3xl mt-1">{newWholesale.length}</p>
           </button>
         </div>
 
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden shadow-xs">
           {notifications.length === 0 ? (
             <p className="p-6 text-sm text-neutral-500">No persisted alert entries yet.</p>
           ) : (
@@ -205,14 +243,19 @@ export function AdminSettingsNotificationsTabs({
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!n.id.startsWith('live-')) {
-                      await updateDoc(doc(db, 'adminNotifications', n.id), { read: !n.read });
-                      await onReloadAdmin();
-                    } else if (n.targetTab) {
-                      onNavigateTab(n.targetTab as AdminTabId);
+                    try {
+                      if (!n.id.startsWith('live-')) {
+                        await updateDoc(doc(db, 'adminNotifications', n.id), { read: !n.read });
+                        await onReloadAdmin();
+                      } else if (n.targetTab) {
+                        onNavigateTab(n.targetTab as AdminTabId);
+                      }
+                    } catch (err) {
+                      console.error('Failed to update notification:', err);
+                      showToast('Could not update alert status');
                     }
                   }}
-                  className="text-xs uppercase tracking-[0.12em] underline underline-offset-4 shrink-0"
+                  className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs uppercase tracking-[0.12em] hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0 transition-colors"
                 >
                   {n.id.startsWith('live-') ? 'Inspect' : n.read ? 'Mark Unread' : 'Mark Read'}
                 </button>
@@ -232,23 +275,29 @@ export function AdminSettingsNotificationsTabs({
           e.preventDefault();
           setSavingSettings(true);
           try {
+            const payload = buildFirestoreSiteSettingsPayload(
+              siteSettings,
+              {
+                storeName: storeForm.storeName.trim() || 'WEALVANO',
+                applyStoreNameToHeader: storeForm.applyStoreNameToHeader,
+                storeSupportEmail: storeForm.storeSupportEmail.trim() || 'support@wealvano.com',
+                brandDisplayMode: storeForm.brandDisplayMode,
+                brandLogoUrl: storeForm.brandLogoUrl.trim(),
+                standardShippingRate: Math.max(0, Number(storeForm.standardShippingRate) || 0),
+                expressShippingRate: Math.max(0, Number(storeForm.expressShippingRate) || 0),
+                freeShippingThreshold: Math.max(0, Number(storeForm.freeShippingThreshold) || 0),
+                taxLabel: storeForm.taxLabel.trim() || 'VAT',
+                taxRatePercent: Math.min(50, Math.max(0, Number(storeForm.taxRatePercent) || 0)),
+                defaultStoreRegion: storeForm.defaultStoreRegion,
+                ngnPerGbp: Math.max(1, Number(storeForm.ngnPerGbp) || DEFAULT_FX_RATES.ngnPerGbp),
+                usdPerGbp: Math.max(0.01, Number(storeForm.usdPerGbp) || DEFAULT_FX_RATES.usdPerGbp),
+                eurPerGbp: Math.max(0.01, Number(storeForm.eurPerGbp) || DEFAULT_FX_RATES.eurPerGbp),
+                cadPerGbp: Math.max(0.01, Number(storeForm.cadPerGbp) || DEFAULT_FX_RATES.cadPerGbp),
+              },
+              DEFAULT_SITE_SETTINGS
+            );
             await setDoc(doc(db, 'siteSettings', 'main'), {
-              ...siteSettings,
-              storeName: storeForm.storeName.trim() || 'WEALVANO',
-              applyStoreNameToHeader: storeForm.applyStoreNameToHeader,
-              storeSupportEmail: storeForm.storeSupportEmail.trim() || 'support@wealvano.com',
-              brandDisplayMode: storeForm.brandDisplayMode,
-              brandLogoUrl: storeForm.brandLogoUrl.trim(),
-              standardShippingRate: Math.max(0, Number(storeForm.standardShippingRate) || 0),
-              expressShippingRate: Math.max(0, Number(storeForm.expressShippingRate) || 0),
-              freeShippingThreshold: Math.max(0, Number(storeForm.freeShippingThreshold) || 0),
-              taxLabel: storeForm.taxLabel.trim() || 'VAT',
-              taxRatePercent: Math.min(50, Math.max(0, Number(storeForm.taxRatePercent) || 0)),
-              defaultStoreRegion: storeForm.defaultStoreRegion,
-              ngnPerGbp: Math.max(1, Number(storeForm.ngnPerGbp) || DEFAULT_FX_RATES.ngnPerGbp),
-              usdPerGbp: Math.max(0.01, Number(storeForm.usdPerGbp) || DEFAULT_FX_RATES.usdPerGbp),
-              eurPerGbp: Math.max(0.01, Number(storeForm.eurPerGbp) || DEFAULT_FX_RATES.eurPerGbp),
-              cadPerGbp: Math.max(0.01, Number(storeForm.cadPerGbp) || DEFAULT_FX_RATES.cadPerGbp),
+              ...payload,
               updatedAt: serverTimestamp(),
             });
             await logAdminAction({
@@ -261,12 +310,13 @@ export function AdminSettingsNotificationsTabs({
             await onRefreshCatalog();
             showToast('Store settings saved');
           } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, 'siteSettings/main');
+            console.error('Failed to save siteSettings:', err);
+            showToast('Could not save store settings — check permissions or input values');
           } finally {
             setSavingSettings(false);
           }
         }}
-        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 space-y-6 max-w-3xl"
+        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-6 max-w-3xl shadow-xs"
       >
         <h2 className="font-editorial text-2xl sm:text-3xl">
           {section === 'shipping_settings'
@@ -606,7 +656,7 @@ export function AdminSettingsNotificationsTabs({
         <button
           type="submit"
           disabled={savingSettings}
-          className="px-7 py-3 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.18em] uppercase"
+          className="px-7 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.18em] uppercase font-medium transition-colors disabled:opacity-50"
         >
           {savingSettings ? 'Saving...' : 'Save Settings'}
         </button>
@@ -616,71 +666,251 @@ export function AdminSettingsNotificationsTabs({
 
   // PAYMENT SETTINGS
   if (section === 'payment_settings') {
-    const activePay = payDraft || paymentConfig;
-    if (!activePay) {
-      return <p className="text-sm text-neutral-500">Loading payment configuration...</p>;
-    }
+    const activePay = payDraft || DEFAULT_MASKED_PAYMENT_CONFIG;
+    const customMethods = activePay.customMethods || [];
+
+    const persistPaymentConfig = async (
+      nextConfig: MaskedPaymentConfig,
+      toastText = 'Payment settings saved securely on server'
+    ) => {
+      setSavingPayments(true);
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/admin/payment-config', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            stripe: {
+              enabled: nextConfig.stripe.enabled,
+              mode: nextConfig.stripe.mode,
+              publishableKey: nextConfig.stripe.publishableKey,
+              ...(secretInputs.stripeSecret ? { secretKey: secretInputs.stripeSecret } : {}),
+            },
+            paystack: {
+              enabled: nextConfig.paystack.enabled,
+              mode: nextConfig.paystack.mode,
+              publicKey: nextConfig.paystack.publicKey,
+              ...(secretInputs.paystackSecret ? { secretKey: secretInputs.paystackSecret } : {}),
+            },
+            paypal: {
+              enabled: nextConfig.paypal.enabled,
+              mode: nextConfig.paypal.mode,
+              clientId: nextConfig.paypal.clientId,
+              ...(secretInputs.paypalSecret ? { clientSecret: secretInputs.paypalSecret } : {}),
+            },
+            bankTransfer: nextConfig.bankTransfer,
+            customMethods: nextConfig.customMethods || [],
+          }),
+        });
+        const resJson = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          showToast(resJson.error || 'Failed to update payment configuration');
+          return false;
+        }
+        setSecretInputs({ stripeSecret: '', paystackSecret: '', paypalSecret: '' });
+        await logAdminAction({
+          actorEmail,
+          action: 'payments.updated',
+          entityType: 'paymentConfig',
+          entityId: 'server',
+          summary: 'Updated server-side payment gateways & custom methods',
+        });
+        await onReloadAdmin();
+        showToast(toastText);
+        return true;
+      } catch {
+        showToast('Network error saving payment settings');
+        return false;
+      } finally {
+        setSavingPayments(false);
+      }
+    };
+
+    const handleSaveCustomMethod = async () => {
+      const name = customMethodForm.name.trim();
+      if (!name) {
+        showToast('Enter a name for the payment method');
+        return;
+      }
+      const id =
+        editingCustomMethodId ||
+        slugify(name) ||
+        `method-${Date.now().toString(36)}`;
+      const entry: CustomPaymentMethod = {
+        id,
+        name,
+        description: customMethodForm.description.trim() || `Pay using ${name}`,
+        accountDetails: customMethodForm.accountDetails.trim(),
+        instructions: customMethodForm.instructions.trim(),
+        enabled: customMethodForm.enabled,
+      };
+      const nextMethods = editingCustomMethodId
+        ? customMethods.map((m) => (m.id === editingCustomMethodId ? entry : m))
+        : [...customMethods.filter((m) => m.id !== id), entry];
+      const nextPay: MaskedPaymentConfig = { ...activePay, customMethods: nextMethods };
+      setPayDraft(nextPay);
+      const saved = await persistPaymentConfig(
+        nextPay,
+        editingCustomMethodId ? `Updated ${name}` : `Added ${name} payment method`
+      );
+      if (saved) {
+        setCustomMethodFormOpen(false);
+        setEditingCustomMethodId(null);
+        setCustomMethodForm({
+          name: '',
+          description: '',
+          accountDetails: '',
+          instructions: '',
+          enabled: true,
+        });
+      }
+    };
+
     return (
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          setSavingPayments(true);
-          try {
-            const token = await user.getIdToken();
-            const res = await fetch('/api/admin/payment-config', {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                stripe: {
-                  enabled: activePay.stripe.enabled,
-                  mode: activePay.stripe.mode,
-                  publishableKey: activePay.stripe.publishableKey,
-                  ...(secretInputs.stripeSecret ? { secretKey: secretInputs.stripeSecret } : {}),
-                },
-                paystack: {
-                  enabled: activePay.paystack.enabled,
-                  mode: activePay.paystack.mode,
-                  publicKey: activePay.paystack.publicKey,
-                  ...(secretInputs.paystackSecret ? { secretKey: secretInputs.paystackSecret } : {}),
-                },
-                paypal: {
-                  enabled: activePay.paypal.enabled,
-                  mode: activePay.paypal.mode,
-                  clientId: activePay.paypal.clientId,
-                  ...(secretInputs.paypalSecret ? { clientSecret: secretInputs.paypalSecret } : {}),
-                },
-                bankTransfer: activePay.bankTransfer,
-              }),
-            });
-            if (!res.ok) {
-              showToast('Failed to update payment credentials');
-              return;
-            }
-            setSecretInputs({ stripeSecret: '', paystackSecret: '', paypalSecret: '' });
-            await logAdminAction({
-              actorEmail,
-              action: 'payments.updated',
-              entityType: 'paymentConfig',
-              entityId: 'server',
-              summary: 'Updated server-side payment gateway configuration',
-            });
-            await onReloadAdmin();
-            showToast('Payment settings saved securely on server');
-          } finally {
-            setSavingPayments(false);
-          }
+          await persistPaymentConfig(activePay);
         }}
-        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 space-y-5"
+        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5 shadow-xs"
       >
-        <div>
-          <h2 className="font-editorial text-2xl sm:text-3xl">Payment Provider Settings</h2>
-          <p className="text-xs text-neutral-500 mt-1">
-            Secret keys are stored strictly server-side with 0600 file permissions and never exposed to browsers.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="font-editorial text-2xl sm:text-3xl">Payment Provider Settings</h2>
+            <p className="text-xs text-neutral-500 mt-1">
+              Enable or disable gateways, configure API credentials, or add custom checkout payment methods.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingCustomMethodId(null);
+              setCustomMethodForm({
+                name: '',
+                description: '',
+                accountDetails: '',
+                instructions: '',
+                enabled: true,
+              });
+              setCustomMethodFormOpen((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.14em] uppercase font-medium transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Payment Method</span>
+          </button>
         </div>
+
+        {(paymentLoadError || !paymentConfig) && (
+          <div className="border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              {paymentLoadError || 'Syncing live gateway status from server — you can edit and save below.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void onReloadAdmin()}
+              className="px-3 py-1.5 border border-neutral-950 dark:border-white uppercase tracking-[0.12em]"
+            >
+              Retry Sync
+            </button>
+          </div>
+        )}
+
+        {customMethodFormOpen && (
+          <div className="border border-neutral-950 dark:border-neutral-400 bg-neutral-50 dark:bg-neutral-950/60 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-editorial text-xl">
+                {editingCustomMethodId ? 'Edit Custom Payment Method' : 'New Custom Payment Method'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCustomMethodFormOpen(false)}
+                className="text-xs uppercase tracking-[0.12em] text-neutral-500"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Method Name (e.g. Cash on Delivery, OPay, Moniepoint)
+                </label>
+                <input
+                  type="text"
+                  value={customMethodForm.name}
+                  onChange={(e) => setCustomMethodForm({ ...customMethodForm, name: e.target.value })}
+                  placeholder="e.g. Pay on Delivery"
+                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Checkout Subtitle
+                </label>
+                <input
+                  type="text"
+                  value={customMethodForm.description}
+                  onChange={(e) =>
+                    setCustomMethodForm({ ...customMethodForm, description: e.target.value })
+                  }
+                  placeholder="Short message shown at checkout"
+                  className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                Account / Wallet Details (Optional)
+              </label>
+              <input
+                type="text"
+                value={customMethodForm.accountDetails}
+                onChange={(e) =>
+                  setCustomMethodForm({ ...customMethodForm, accountDetails: e.target.value })
+                }
+                placeholder="e.g. Bank name, Account number, Wallet handle"
+                className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                Payment Instructions for Customer
+              </label>
+              <textarea
+                rows={2}
+                value={customMethodForm.instructions}
+                onChange={(e) =>
+                  setCustomMethodForm({ ...customMethodForm, instructions: e.target.value })
+                }
+                placeholder="Explain how the customer completes payment after placing the order"
+                className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.12em]">
+                <input
+                  type="checkbox"
+                  checked={customMethodForm.enabled}
+                  onChange={(e) =>
+                    setCustomMethodForm({ ...customMethodForm, enabled: e.target.checked })
+                  }
+                />
+                <span>Enabled at Checkout</span>
+              </label>
+              <button
+                type="button"
+                disabled={savingPayments}
+                onClick={() => void handleSaveCustomMethod()}
+                className="px-5 py-2.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.16em] uppercase"
+              >
+                {savingPayments ? 'Saving...' : editingCustomMethodId ? 'Update Method' : 'Save Method'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Stripe */}
         <div className="border border-neutral-200 dark:border-neutral-800 p-4 space-y-3">
@@ -890,10 +1120,97 @@ export function AdminSettingsNotificationsTabs({
           />
         </div>
 
+        {customMethods.length > 0 && (
+          <div className="border border-neutral-200 dark:border-neutral-800 p-4 space-y-3">
+            <p className="text-xs uppercase tracking-[0.14em] text-neutral-500">
+              Custom Payment Methods ({customMethods.length})
+            </p>
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+              {customMethods.map((m) => (
+                <div key={m.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="font-medium text-sm">{m.name}</p>
+                      <span
+                        className={`text-[10px] uppercase tracking-[0.12em] px-2 py-0.5 border ${
+                          m.enabled
+                            ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                            : 'border-neutral-300 text-neutral-500'
+                        }`}
+                      >
+                        {m.enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                    {m.description && <p className="text-xs text-neutral-500 mt-0.5">{m.description}</p>}
+                    {m.accountDetails && (
+                      <p className="text-[11px] font-mono text-neutral-600 dark:text-neutral-300 mt-0.5">
+                        {m.accountDetails}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextPay = {
+                          ...activePay,
+                          customMethods: customMethods.map((cm) =>
+                            cm.id === m.id ? { ...cm, enabled: !cm.enabled } : cm
+                          ),
+                        };
+                        setPayDraft(nextPay);
+                        await persistPaymentConfig(
+                          nextPay,
+                          `${m.name} ${!m.enabled ? 'enabled' : 'disabled'}`
+                        );
+                      }}
+                      className="uppercase tracking-[0.12em] underline underline-offset-4"
+                    >
+                      {m.enabled ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCustomMethodId(m.id);
+                        setCustomMethodForm({
+                          name: m.name,
+                          description: m.description,
+                          accountDetails: m.accountDetails,
+                          instructions: m.instructions,
+                          enabled: m.enabled,
+                        });
+                        setCustomMethodFormOpen(true);
+                      }}
+                      className="uppercase tracking-[0.12em] underline underline-offset-4"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextPay = {
+                          ...activePay,
+                          customMethods: customMethods.filter((cm) => cm.id !== m.id),
+                        };
+                        setPayDraft(nextPay);
+                        await persistPaymentConfig(nextPay, `Removed ${m.name}`);
+                      }}
+                      aria-label={`Delete ${m.name}`}
+                      className="text-red-600 dark:text-red-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <button
           type="submit"
           disabled={savingPayments}
-          className="px-7 py-3 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.18em] uppercase"
+          className="px-7 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.18em] uppercase font-medium transition-colors disabled:opacity-50"
         >
           {savingPayments ? 'Saving...' : 'Save Payment Settings'}
         </button>
@@ -903,10 +1220,7 @@ export function AdminSettingsNotificationsTabs({
 
   // EMAIL PROVIDER SETTINGS
   if (section === 'email_settings') {
-    const activeEmail = emailDraft || emailConfig;
-    if (!activeEmail) {
-      return <p className="text-sm text-neutral-500">Loading email configuration...</p>;
-    }
+    const activeEmail = emailDraft || DEFAULT_EMAIL_CONFIG_STATUS;
 
     const handleSaveEmailConfig = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -955,19 +1269,32 @@ export function AdminSettingsNotificationsTabs({
       <div className="space-y-6">
         <form
           onSubmit={handleSaveEmailConfig}
-          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 space-y-5"
+          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5 shadow-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
             <div>
-              <h2 className="font-editorial text-2xl sm:text-3xl">Mail Delivery & Domain Configuration</h2>
+              <h2 className="font-editorial text-2xl sm:text-3xl">Mail Delivery &amp; Domain Configuration</h2>
               <p className="text-xs text-neutral-500 mt-1">
                 API keys are stored securely on the Express server. Run a live verification test below after saving.
               </p>
             </div>
-            <span className="font-mono text-xs uppercase px-3 py-1.5 border border-neutral-300 dark:border-neutral-700">
+            <span className="font-mono text-xs uppercase px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700">
               {activeEmail.connectionStatus.replace(/_/g, ' ')}
             </span>
           </div>
+
+          {emailLoadError && (
+            <div className="border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs flex items-center justify-between gap-3">
+              <span>{emailLoadError}</span>
+              <button
+                type="button"
+                onClick={() => void onReloadAdmin()}
+                className="px-3 py-1 border border-neutral-950 dark:border-white uppercase"
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
             <div>
@@ -1130,13 +1457,13 @@ export function AdminSettingsNotificationsTabs({
           <button
             type="submit"
             disabled={savingEmail}
-            className="px-7 py-3 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.18em] uppercase"
+            className="px-7 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.18em] uppercase font-medium transition-colors disabled:opacity-50"
           >
             {savingEmail ? 'Saving...' : 'Save Mail Configuration'}
           </button>
         </form>
 
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-3 shadow-xs">
           <h3 className="font-editorial text-xl">Verify Connection with Real Test Email</h3>
           {activeEmail.lastError && (
             <p className="text-xs text-red-600 dark:text-red-400">Last error: {activeEmail.lastError}</p>
@@ -1147,7 +1474,7 @@ export function AdminSettingsNotificationsTabs({
               value={testEmailTo}
               onChange={(e) => setTestEmailTo(e.target.value)}
               placeholder="recipient@domain.com"
-              className="flex-1 min-w-[220px] border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="flex-1 min-w-[220px] rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             />
             <button
               type="button"
@@ -1164,7 +1491,7 @@ export function AdminSettingsNotificationsTabs({
                     },
                     body: JSON.stringify({ to: testEmailTo.trim() }),
                   });
-                  const data = (await res.json()) as { ok?: boolean; error?: string };
+                  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
                   if (!res.ok || !data.ok) {
                     showToast(data.error || 'Verification email failed');
                     await onReloadAdmin();
@@ -1172,11 +1499,13 @@ export function AdminSettingsNotificationsTabs({
                   }
                   showToast('Test email verified & delivered');
                   await onReloadAdmin();
+                } catch {
+                  showToast('Network error verifying mail configuration');
                 } finally {
                   setTestingEmail(false);
                 }
               }}
-              className="px-5 py-2.5 border border-neutral-950 dark:border-white text-xs tracking-[0.14em] uppercase"
+              className="px-5 py-2.5 rounded-lg border border-neutral-950 dark:border-white text-xs tracking-[0.14em] uppercase hover:bg-neutral-950 hover:text-white dark:hover:bg-white dark:hover:text-neutral-950 transition-colors"
             >
               {testingEmail ? 'Sending...' : 'Send Verification Email'}
             </button>
@@ -1352,36 +1681,41 @@ export function AdminSettingsNotificationsTabs({
               showToast('Enter a valid Firebase User UID');
               return;
             }
-            await setDoc(doc(db, 'admins', uid), { uid, createdAt: serverTimestamp() });
-            await logAdminAction({
-              actorEmail,
-              action: 'admin.added',
-              entityType: 'admin',
-              entityId: uid,
-              summary: `Granted Firestore admin role to UID ${uid}`,
-            });
-            setNewAdminUid('');
-            await onReloadAdmin();
-            showToast('Admin UID granted');
+            try {
+              await setDoc(doc(db, 'admins', uid), { uid, createdAt: serverTimestamp() });
+              await logAdminAction({
+                actorEmail,
+                action: 'admin.added',
+                entityType: 'admin',
+                entityId: uid,
+                summary: `Granted Firestore admin role to UID ${uid}`,
+              });
+              setNewAdminUid('');
+              await onReloadAdmin();
+              showToast('Admin UID granted');
+            } catch (err) {
+              console.error('Failed to grant admin UID:', err);
+              showToast('Could not grant admin role');
+            }
           }}
-          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 flex gap-3"
+          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 flex gap-3 shadow-xs"
         >
           <input
             type="text"
             value={newAdminUid}
             onChange={(e) => setNewAdminUid(e.target.value)}
             placeholder="Grant additional admin by Firebase UID..."
-            className="flex-1 border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+            className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
           />
           <button
             type="submit"
-            className="px-5 py-2 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs uppercase tracking-[0.14em]"
+            className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs uppercase tracking-[0.14em] font-medium transition-colors"
           >
             Grant Admin
           </button>
         </form>
 
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden shadow-xs">
           {adminUids.length === 0 ? (
             <p className="p-5 text-xs text-neutral-500">No additional delegate admin UIDs stored.</p>
           ) : (
@@ -1391,9 +1725,14 @@ export function AdminSettingsNotificationsTabs({
                 <button
                   type="button"
                   onClick={async () => {
-                    await deleteDoc(doc(db, 'admins', uid));
-                    await onReloadAdmin();
-                    showToast('Admin access revoked');
+                    try {
+                      await deleteDoc(doc(db, 'admins', uid));
+                      await onReloadAdmin();
+                      showToast('Admin access revoked');
+                    } catch (err) {
+                      console.error('Failed to revoke admin:', err);
+                      showToast('Could not revoke admin access');
+                    }
                   }}
                   aria-label={`Revoke admin ${uid}`}
                   className="text-red-600 dark:text-red-400"
@@ -1420,8 +1759,8 @@ export function AdminSettingsNotificationsTabs({
     ];
     return (
       <div className="space-y-6">
-        <h2 className="font-editorial text-2xl sm:text-3xl">Security & Role Permissions</h2>
-        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 overflow-x-auto">
+        <h2 className="font-editorial text-2xl sm:text-3xl">Security &amp; Role Permissions</h2>
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-x-auto shadow-xs">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] uppercase text-neutral-500">
@@ -1449,7 +1788,7 @@ export function AdminSettingsNotificationsTabs({
   return (
     <div className="space-y-6">
       <h2 className="font-editorial text-2xl sm:text-3xl">Immutable Admin Audit Logs</h2>
-      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800">
+      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden shadow-xs">
         {auditLogs.length === 0 ? (
           <p className="p-6 text-sm text-neutral-500">
             No administrative actions recorded yet. Product edits, refunds, order updates, and settings changes appear here automatically.

@@ -1,8 +1,21 @@
 import { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { ArrowDown, ArrowUp, Mail, Monitor, Plus, Send, Smartphone, Trash2 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../firebase';
+import {
+  ArrowDown,
+  ArrowUp,
+  Mail,
+  Monitor,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  Smartphone,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { db } from '../../firebase';
+import { DEFAULT_SITE_SETTINGS } from '../../data/catalogSeed';
 import type {
   AbandonedCartRecord,
   CustomerPrivateRecord,
@@ -21,14 +34,20 @@ import type {
   SiteSettings,
 } from '../../types/store';
 import { matchSegmentRecipients } from '../../utils/analytics';
-import { formatGBP } from '../../utils/commerce';
+import {
+  buildFirestoreSiteSettingsPayload,
+  formatGBP,
+  getEffectivePrice,
+} from '../../utils/commerce';
 import { exportCampaignsReport, exportDiscountsReport } from '../../utils/csvExport';
 import {
   buildTransactionalEmailPayload,
   DEFAULT_EMAIL_TEMPLATES,
   renderWealvanoEmailHtml,
+  TRANSACTIONAL_EMAIL_CATALOG,
+  type TransactionalEmailKind,
 } from '../../utils/emailTemplates';
-import { logAdminAction } from './AdminShared';
+import { type AdminTabId, logAdminAction } from './AdminShared';
 
 export function AdminMarketingEmailTabs({
   section,
@@ -47,6 +66,7 @@ export function AdminMarketingEmailTabs({
   emailConfig,
   onReloadAdmin,
   onRefreshCatalog,
+  onNavigateTab,
   showToast,
 }: {
   section: 'email_campaigns' | 'email_templates' | 'abandoned_carts' | 'segments' | 'discounts';
@@ -65,9 +85,14 @@ export function AdminMarketingEmailTabs({
   emailConfig: EmailProviderPublicStatus | null;
   onReloadAdmin: () => Promise<void>;
   onRefreshCatalog: () => Promise<void>;
+  onNavigateTab?: (tab: AdminTabId) => void;
   showToast: (msg: string) => void;
 }) {
   const actorEmail = user.email || 'admin@wealvano.com';
+  const brandName = (siteSettings.storeName || 'WEALVANO').trim() || 'WEALVANO';
+  const supportEmail = (siteSettings.storeSupportEmail || 'support@wealvano.com').trim();
+  const socialLinks = siteSettings.socialLinks;
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://wealvano.com';
 
   // Campaign Composer state
   const [composerOpen, setComposerOpen] = useState(false);
@@ -123,6 +148,32 @@ export function AdminMarketingEmailTabs({
     endsAt: '',
   });
 
+  // Email template gallery & inspection state
+  const [tplGalleryTab, setTplGalleryTab] = useState<'customer_emails' | 'marketing_templates'>(
+    'customer_emails'
+  );
+  const [selectedTransactionalKind, setSelectedTransactionalKind] =
+    useState<TransactionalEmailKind>('order_confirmation');
+  const [selectedMarketingId, setSelectedMarketingId] = useState<string>('a-little-something-new');
+  const [tplSearch, setTplSearch] = useState('');
+  const [tplPreviewDevice, setTplPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [tplTestTo, setTplTestTo] = useState(actorEmail);
+  const [sendingTplTest, setSendingTplTest] = useState(false);
+  const [tplEditorOpen, setTplEditorOpen] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [tplForm, setTplForm] = useState({
+    id: '' as string,
+    name: '',
+    category: 'marketing' as EmailTemplate['category'],
+    subject: '',
+    previewText: '',
+    heading: '',
+    body: '',
+    ctaText: 'EXPLORE COLLECTION',
+    ctaUrl: '/shop',
+    footerText: `${brandName} — Contemporary Wardrobe for Women, Men, Girls & Boys.`,
+  });
+
   const mergedTemplates = useMemo(() => {
     const byId = new Map<string, Omit<EmailTemplate, 'updatedAt'>>();
     DEFAULT_EMAIL_TEMPLATES.forEach((t) => byId.set(t.id, t));
@@ -130,17 +181,62 @@ export function AdminMarketingEmailTabs({
     return Array.from(byId.values());
   }, [templates]);
 
+  const sampleOrder = useMemo<Partial<OrderRecord>>(() => {
+    if (orders[0]) return orders[0];
+    const picked = [products[0], products[1] || products[0]].filter(Boolean);
+    const items = picked.map((p, idx) => ({
+      productId: p.id,
+      name: p.name,
+      price: getEffectivePrice(p),
+      quantity: 1,
+      size: p.sizes[1] || p.sizes[0] || 'M',
+      colorName: p.colorNames[0] || 'Black',
+      image: p.images[0] || '',
+      sku: p.sku || `WLV-00${idx + 1}`,
+    }));
+    const subtotal = items.reduce((s, it) => s + it.price * it.quantity, 0) || 295;
+    const taxRate = siteSettings.taxRatePercent ?? 7.5;
+    const taxAmount = Number(((subtotal * taxRate) / 100).toFixed(2));
+    const shippingFee = siteSettings.expressShippingRate || 18;
+    return {
+      orderNumber: 'WLV-842910',
+      customerName: 'Amara Okafor',
+      customerEmail: 'customer@example.com',
+      shippingAddress: '14 Savile Row, Mayfair',
+      shippingCity: 'London',
+      shippingPostalCode: 'W1S 3JN',
+      shippingCountry: 'United Kingdom',
+      shippingMethod: 'express',
+      trackingCarrier: 'DHL Express',
+      trackingNumber: 'DHL-948271042GB',
+      paymentProvider: 'stripe',
+      paymentStatus: 'paid',
+      currency: 'GBP',
+      subtotal,
+      discountAmount: 0,
+      shippingFee,
+      taxAmount,
+      total: Number((subtotal + shippingFee + taxAmount).toFixed(2)),
+      refundReference: 'RE-2026-88412',
+      items,
+    };
+  }, [orders, products, siteSettings.expressShippingRate, siteSettings.taxRatePercent]);
+
   const previewHtml = useMemo(
     () =>
       renderWealvanoEmailHtml({
         subject: campaignDraft.subject,
         previewText: campaignDraft.previewText,
+        eyebrow: 'Editorial Dispatch',
         blocks: campaignDraft.blocks,
         footerText: campaignDraft.footerText,
         products,
-        baseUrl: typeof window !== 'undefined' ? window.location.origin : 'https://wealvano.com',
+        storeName: brandName,
+        supportEmail,
+        socialLinks,
+        baseUrl,
       }),
-    [campaignDraft, products]
+    [baseUrl, brandName, campaignDraft, products, socialLinks, supportEmail]
   );
 
   const matchedRecipients = useMemo(
@@ -224,7 +320,8 @@ export function AdminMarketingEmailTabs({
       await onReloadAdmin();
       showToast(`Campaign saved as ${status}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `emailCampaigns/${id}`);
+      console.error('Save campaign error:', err);
+      showToast(err instanceof Error ? err.message : 'Unable to save campaign draft');
     }
   };
 
@@ -753,70 +850,605 @@ export function AdminMarketingEmailTabs({
     );
   }
 
-  // EMAIL TEMPLATES LIBRARY
+  // EMAIL TEMPLATES & LIVE CUSTOMER NOTIFICATIONS PREVIEW
   if (section === 'email_templates') {
+    const queryLower = tplSearch.trim().toLowerCase();
+    const filteredCustomerEmails = TRANSACTIONAL_EMAIL_CATALOG.filter(
+      (item) =>
+        !queryLower ||
+        `${item.name} ${item.trigger} ${item.audience} ${item.kind}`.toLowerCase().includes(queryLower)
+    );
+    const filteredMarketingTemplates = mergedTemplates.filter(
+      (tpl) =>
+        !queryLower ||
+        `${tpl.name} ${tpl.subject} ${tpl.category}`.toLowerCase().includes(queryLower)
+    );
+
+    const activeCustomerSpec =
+      TRANSACTIONAL_EMAIL_CATALOG.find((c) => c.kind === selectedTransactionalKind) ||
+      TRANSACTIONAL_EMAIL_CATALOG[0];
+
+    const activeCustomerRendered = buildTransactionalEmailPayload({
+      kind: activeCustomerSpec.kind,
+      customerName: sampleOrder.customerName || 'Amara Okafor',
+      order: sampleOrder,
+      storeName: brandName,
+      supportEmail,
+      taxLabel: siteSettings.taxLabel,
+      socialLinks,
+      baseUrl,
+    });
+
+    const activeMarketingTpl =
+      mergedTemplates.find((t) => t.id === selectedMarketingId) || mergedTemplates[0];
+
+    const activeMarketingHtml = activeMarketingTpl
+      ? renderWealvanoEmailHtml({
+          subject: activeMarketingTpl.subject,
+          previewText: activeMarketingTpl.previewText,
+          eyebrow: activeMarketingTpl.category.replace('_', ' '),
+          statusPill: activeMarketingTpl.category === 'abandoned_cart' ? 'Bag Reminder' : 'Editorial',
+          accentTone: activeMarketingTpl.category === 'abandoned_cart' ? 'amber' : 'neutral',
+          blocks: activeMarketingTpl.blocks,
+          footerText: activeMarketingTpl.footerText,
+          products,
+          storeName: brandName,
+          supportEmail,
+          socialLinks,
+          baseUrl,
+        })
+      : '';
+
+    const currentPreviewSubject =
+      tplGalleryTab === 'customer_emails'
+        ? activeCustomerRendered.subject
+        : activeMarketingTpl?.subject || '';
+    const currentPreviewHtml =
+      tplGalleryTab === 'customer_emails' ? activeCustomerRendered.html : activeMarketingHtml;
+    const isCustomMarketingTpl =
+      activeMarketingTpl && !DEFAULT_EMAIL_TEMPLATES.some((d) => d.id === activeMarketingTpl.id);
+
+    const handleSendTemplateSample = async () => {
+      if (!tplTestTo.includes('@')) {
+        showToast('Enter a valid destination email address');
+        return;
+      }
+      setSendingTplTest(true);
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/emails/test', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            to: tplTestTo.trim(),
+            subject: `[PREVIEW] ${currentPreviewSubject}`,
+            html: currentPreviewHtml,
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          showToast(
+            data.error || 'Preview rendered — configure Email Settings to dispatch live mail'
+          );
+          return;
+        }
+        showToast(`Sample email dispatched to ${tplTestTo}`);
+      } catch {
+        showToast('Unable to reach server mail endpoint');
+      } finally {
+        setSendingTplTest(false);
+      }
+    };
+
+    const handleSaveCustomTemplate = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!tplForm.name.trim() || !tplForm.subject.trim()) {
+        showToast('Template name and subject are required');
+        return;
+      }
+      setSavingTemplate(true);
+      const id = tplForm.id || `tpl-${Date.now().toString(36)}`;
+      try {
+        const blocks: EmailBlock[] = [
+          ...(tplForm.heading.trim()
+            ? [{ id: 'blk-h', type: 'headline' as const, heading: tplForm.heading.trim() }]
+            : []),
+          ...(tplForm.body.trim()
+            ? [{ id: 'blk-b', type: 'text' as const, content: tplForm.body.trim() }]
+            : []),
+          ...(tplForm.ctaText.trim()
+            ? [
+                {
+                  id: 'blk-c',
+                  type: 'cta' as const,
+                  buttonText: tplForm.ctaText.trim(),
+                  buttonUrl: tplForm.ctaUrl.trim() || '/shop',
+                },
+              ]
+            : []),
+        ];
+        await setDoc(doc(db, 'emailTemplates', id), {
+          name: tplForm.name.trim().slice(0, 80),
+          category: tplForm.category,
+          subject: tplForm.subject.trim().slice(0, 160),
+          previewText: tplForm.previewText.trim().slice(0, 200),
+          blocks: blocks.length > 0 ? blocks : DEFAULT_EMAIL_TEMPLATES[0].blocks,
+          footerText:
+            tplForm.footerText.trim() ||
+            `${brandName} — Contemporary Wardrobe for Women, Men, Girls & Boys.`,
+          updatedAt: serverTimestamp(),
+        });
+        await onReloadAdmin();
+        setSelectedMarketingId(id);
+        setTplGalleryTab('marketing_templates');
+        setTplEditorOpen(false);
+        showToast(`Saved template "${tplForm.name.trim()}"`);
+      } catch (err) {
+        console.error('Save email template error:', err);
+        showToast(err instanceof Error ? err.message : 'Unable to save template');
+      } finally {
+        setSavingTemplate(false);
+      }
+    };
+
     return (
       <div className="space-y-6">
-        <h2 className="font-editorial text-2xl sm:text-3xl">WEALVANO Email Template Library</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {mergedTemplates.map((tpl) => (
-            <div
-              key={tpl.id}
-              className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 flex flex-col justify-between gap-4"
-            >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-indigo-600 dark:text-indigo-400 font-medium">
+              Customer Communications &amp; Design Studio
+            </p>
+            <h2 className="font-editorial text-2xl sm:text-3xl mt-1">
+              Customer Emails &amp; Template Gallery
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+              Inspect every automated transactional email customers receive (order receipts, tracking, refunds) and customize branded campaign templates with live desktop/mobile preview.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTplForm({
+                id: '',
+                name: 'New Season Capsule Release',
+                category: 'marketing',
+                subject: `Introducing Our Latest Capsule — ${brandName}`,
+                previewText: 'New monochrome pieces tailored for everyday expression.',
+                heading: 'Season Highlight',
+                body: `Explore our latest collection curated for ${brandName}. Every piece is dispatched with insured local tracking.`,
+                ctaText: 'SHOP NEW ARRIVALS',
+                ctaUrl: '/shop?category=new',
+                footerText: `${brandName} — Contemporary Wardrobe for Women, Men, Girls & Boys.`,
+              });
+              setTplEditorOpen((v) => !v);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium tracking-[0.14em] uppercase shadow-xs shadow-indigo-600/20"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{tplEditorOpen ? 'Close Template Form' : 'New Marketing Template'}</span>
+          </button>
+        </div>
+
+        {tplEditorOpen && (
+          <form
+            onSubmit={handleSaveCustomTemplate}
+            className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4 shadow-xs"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-neutral-800">
+              <h3 className="font-editorial text-xl">
+                {tplForm.id ? 'Edit Marketing Template' : 'Create Marketing Email Template'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTplEditorOpen(false)}
+                className="text-xs uppercase tracking-[0.12em] text-neutral-500 hover:text-neutral-950"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.16em] text-neutral-500">
-                  {tpl.category.replace('_', ' ')}
-                </p>
-                <h3 className="font-editorial text-2xl mt-1">{tpl.name}</h3>
-                <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1">{tpl.subject}</p>
-                <p className="text-[11px] text-neutral-500 mt-1">{tpl.previewText}</p>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Template Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={tplForm.name}
+                  onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
               </div>
-              <div className="flex items-center gap-3 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCampaignDraft({
-                      id: null,
-                      title: tpl.name,
-                      subject: tpl.subject,
-                      previewText: tpl.previewText || '',
-                      segmentRule: 'all_subscribed',
-                      segmentName: 'All Subscribed Contacts',
-                      blocks: tpl.blocks,
-                      footerText: tpl.footerText,
-                      scheduledFor: '',
-                    });
-                    setComposerOpen(true);
-                    showToast(`Loaded "${tpl.name}" — open Email Campaigns to edit & send`);
-                  }}
-                  className="text-xs uppercase tracking-[0.14em] underline underline-offset-4"
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Category
+                </label>
+                <select
+                  value={tplForm.category}
+                  onChange={(e) =>
+                    setTplForm({ ...tplForm, category: e.target.value as EmailTemplate['category'] })
+                  }
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs uppercase"
                 >
-                  Use in Composer
-                </button>
+                  <option value="marketing">Marketing</option>
+                  <option value="abandoned_cart">Abandoned Basket</option>
+                  <option value="transactional">Transactional Style</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Email Subject Line
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={tplForm.subject}
+                  onChange={(e) => setTplForm({ ...tplForm, subject: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Headline Inside Email
+                </label>
+                <input
+                  type="text"
+                  value={tplForm.heading}
+                  onChange={(e) => setTplForm({ ...tplForm, heading: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Inbox Preview Snippet
+                </label>
+                <input
+                  type="text"
+                  value={tplForm.previewText}
+                  onChange={(e) => setTplForm({ ...tplForm, previewText: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                Body Copy
+              </label>
+              <textarea
+                rows={3}
+                value={tplForm.body}
+                onChange={(e) => setTplForm({ ...tplForm, body: e.target.value })}
+                className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Button Label
+                </label>
+                <input
+                  type="text"
+                  value={tplForm.ctaText}
+                  onChange={(e) => setTplForm({ ...tplForm, ctaText: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">
+                  Button URL
+                </label>
+                <input
+                  type="text"
+                  value={tplForm.ctaUrl}
+                  onChange={(e) => setTplForm({ ...tplForm, ctaUrl: e.target.value })}
+                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div className="flex items-end">
                 <button
-                  type="button"
-                  onClick={async () => {
-                    const dupId = `${tpl.id}-${Date.now().toString(36)}`;
-                    await setDoc(doc(db, 'emailTemplates', dupId), {
-                      name: `${tpl.name} Copy`,
-                      category: tpl.category,
-                      subject: tpl.subject,
-                      previewText: tpl.previewText || '',
-                      blocks: tpl.blocks,
-                      footerText: tpl.footerText,
-                      updatedAt: serverTimestamp(),
-                    });
-                    await onReloadAdmin();
-                    showToast('Template duplicated');
-                  }}
-                  className="text-xs uppercase tracking-[0.14em] text-neutral-500"
+                  type="submit"
+                  disabled={savingTemplate}
+                  className="w-full px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium tracking-[0.14em] uppercase disabled:opacity-50"
                 >
-                  Duplicate
+                  {savingTemplate ? 'Saving...' : 'Save Template'}
                 </button>
               </div>
             </div>
-          ))}
+          </form>
+        )}
+
+        {/* Sub-tab & Search bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTplGalleryTab('customer_emails')}
+              className={`px-3.5 py-2 rounded-lg text-xs uppercase tracking-[0.12em] font-medium transition-colors ${
+                tplGalleryTab === 'customer_emails'
+                  ? 'bg-indigo-600 text-white shadow-xs shadow-indigo-600/20'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              Customer Notifications ({TRANSACTIONAL_EMAIL_CATALOG.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTplGalleryTab('marketing_templates')}
+              className={`px-3.5 py-2 rounded-lg text-xs uppercase tracking-[0.12em] font-medium transition-colors ${
+                tplGalleryTab === 'marketing_templates'
+                  ? 'bg-indigo-600 text-white shadow-xs shadow-indigo-600/20'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              Marketing Templates ({mergedTemplates.length})
+            </button>
+          </div>
+          <div className="relative flex-1 min-w-[210px] max-w-xs">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              aria-label="Filter email templates"
+              placeholder="Search email templates..."
+              value={tplSearch}
+              onChange={(e) => setTplSearch(e.target.value)}
+              className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 pl-8 pr-3 py-1.5 text-xs"
+            />
+          </div>
+        </div>
+
+        {/* Two-column Gallery + Live Interactive Preview */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left column: Selectable Email Cards */}
+          <div className="lg:col-span-5 space-y-2.5 max-h-[760px] overflow-y-auto pr-1">
+            {tplGalleryTab === 'customer_emails' ? (
+              filteredCustomerEmails.map((spec) => {
+                const selected = activeCustomerSpec.kind === spec.kind;
+                return (
+                  <button
+                    key={spec.kind}
+                    type="button"
+                    onClick={() => setSelectedTransactionalKind(spec.kind)}
+                    className={`w-full text-left rounded-xl border p-4 transition-all ${
+                      selected
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/35 border-indigo-500 dark:border-indigo-400 shadow-xs'
+                        : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 hover:border-indigo-300 dark:hover:border-indigo-700'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-medium text-sm text-neutral-950 dark:text-white">
+                          {spec.name}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 leading-relaxed">
+                          {spec.trigger}
+                        </p>
+                      </div>
+                      <span className="text-[10px] uppercase tracking-[0.12em] font-mono text-neutral-500 shrink-0">
+                        {spec.audience}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              filteredMarketingTemplates.map((tpl) => {
+                const selected = activeMarketingTpl?.id === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`rounded-xl border p-4 transition-all space-y-3 ${
+                      selected
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/35 border-indigo-500 dark:border-indigo-400 shadow-xs'
+                        : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 hover:border-indigo-300 dark:hover:border-indigo-700'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMarketingId(tpl.id)}
+                      className="w-full text-left"
+                    >
+                      <p className="text-[10px] uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-400 font-semibold">
+                        {tpl.category.replace('_', ' ')}
+                      </p>
+                      <h3 className="font-editorial text-xl mt-0.5 text-neutral-950 dark:text-white">
+                        {tpl.name}
+                      </h3>
+                      <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1">
+                        {tpl.subject}
+                      </p>
+                      {tpl.previewText && (
+                        <p className="text-[11px] text-neutral-500 mt-1 line-clamp-2">
+                          {tpl.previewText}
+                        </p>
+                      )}
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-200/70 dark:border-neutral-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCampaignDraft({
+                            id: null,
+                            title: tpl.name,
+                            subject: tpl.subject,
+                            previewText: tpl.previewText || '',
+                            segmentRule: 'all_subscribed',
+                            segmentName: 'All Subscribed Contacts',
+                            blocks: tpl.blocks,
+                            footerText: tpl.footerText,
+                            scheduledFor: '',
+                          });
+                          setComposerOpen(true);
+                          onNavigateTab?.('email_campaigns');
+                          showToast(`Loaded "${tpl.name}" in Campaign Composer`);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-indigo-700"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Use in Composer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const dupId = `${tpl.id}-${Date.now().toString(36)}`;
+                            await setDoc(doc(db, 'emailTemplates', dupId), {
+                              name: `${tpl.name} Copy`,
+                              category: tpl.category,
+                              subject: tpl.subject,
+                              previewText: tpl.previewText || '',
+                              blocks: tpl.blocks,
+                              footerText: tpl.footerText,
+                              updatedAt: serverTimestamp(),
+                            });
+                            await onReloadAdmin();
+                            setSelectedMarketingId(dupId);
+                            showToast('Template duplicated');
+                          } catch (err) {
+                            console.error('Duplicate template error:', err);
+                            showToast('Unable to duplicate template');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-[11px] uppercase tracking-[0.12em] hover:border-indigo-500"
+                      >
+                        Duplicate
+                      </button>
+                      {!DEFAULT_EMAIL_TEMPLATES.some((d) => d.id === tpl.id) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstHeading =
+                                tpl.blocks.find((b) => b.heading)?.heading || '';
+                              const firstBody =
+                                tpl.blocks.find((b) => b.type === 'text')?.content || '';
+                              const firstCta = tpl.blocks.find((b) => b.type === 'cta');
+                              setTplForm({
+                                id: tpl.id,
+                                name: tpl.name,
+                                category: tpl.category,
+                                subject: tpl.subject,
+                                previewText: tpl.previewText || '',
+                                heading: firstHeading,
+                                body: firstBody,
+                                ctaText: firstCta?.buttonText || 'EXPLORE COLLECTION',
+                                ctaUrl: firstCta?.buttonUrl || '/shop',
+                                footerText: tpl.footerText,
+                              });
+                              setTplEditorOpen(true);
+                            }}
+                            aria-label={`Edit ${tpl.name}`}
+                            className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-indigo-500"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await deleteDoc(doc(db, 'emailTemplates', tpl.id));
+                                await onReloadAdmin();
+                                showToast('Custom template deleted');
+                              } catch (err) {
+                                console.error('Delete template error:', err);
+                                showToast('Unable to delete template');
+                              }
+                            }}
+                            aria-label={`Delete ${tpl.name}`}
+                            className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-red-600 dark:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Right column: Sticky Live Sandboxed Email Design Preview */}
+          <div className="lg:col-span-7 lg:sticky lg:top-[5.25rem] bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-4 shadow-xs">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-indigo-600 dark:text-indigo-400 font-semibold">
+                  {tplGalleryTab === 'customer_emails'
+                    ? `Automated Trigger · ${activeCustomerSpec.audience}`
+                    : `Editorial Template${isCustomMarketingTpl ? ' · Custom' : ''}`}
+                </p>
+                <h3 className="font-editorial text-xl text-neutral-950 dark:text-white mt-0.5 truncate">
+                  {currentPreviewSubject}
+                </h3>
+                {tplGalleryTab === 'customer_emails' && (
+                  <p className="text-[11px] text-neutral-500 mt-0.5">{activeCustomerSpec.trigger}</p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTplPreviewDevice('desktop')}
+                  aria-label="Desktop template preview"
+                  className={`p-2 rounded-lg border transition-colors ${
+                    tplPreviewDevice === 'desktop'
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  <Monitor className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTplPreviewDevice('mobile')}
+                  aria-label="Mobile template preview"
+                  className={`p-2 rounded-lg border transition-colors ${
+                    tplPreviewDevice === 'mobile'
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-950 p-3 flex justify-center">
+              <iframe
+                title="Customer Email HTML Design Preview"
+                sandbox=""
+                srcDoc={currentPreviewHtml}
+                className={`bg-white rounded-lg border border-neutral-200 transition-all h-[560px] ${
+                  tplPreviewDevice === 'mobile' ? 'w-[375px]' : 'w-full'
+                }`}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                type="email"
+                aria-label="Sample email recipient"
+                value={tplTestTo}
+                onChange={(e) => setTplTestTo(e.target.value)}
+                placeholder="recipient@email.com"
+                className="flex-1 min-w-[200px] rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                disabled={sendingTplTest}
+                onClick={() => void handleSendTemplateSample()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs font-medium uppercase tracking-[0.12em] disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingTplTest ? 'Sending Sample...' : 'Send Sample Email'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -836,18 +1468,29 @@ export function AdminMarketingEmailTabs({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await setDoc(doc(db, 'siteSettings', 'main'), {
-              ...siteSettings,
-              abandonedCartEnabled: abandonedDelays.enabled,
-              abandonedCartDelay1Hours: Number(abandonedDelays.d1) || 1,
-              abandonedCartDelay2Hours: Number(abandonedDelays.d2) || 24,
-              abandonedCartDelay3Hours: Number(abandonedDelays.d3) || 48,
-              updatedAt: serverTimestamp(),
-            });
-            await onRefreshCatalog();
-            showToast('Abandoned basket reminder schedule saved');
+            try {
+              const payload = buildFirestoreSiteSettingsPayload(
+                siteSettings,
+                {
+                  abandonedCartEnabled: abandonedDelays.enabled,
+                  abandonedCartDelay1Hours: Number(abandonedDelays.d1) || 1,
+                  abandonedCartDelay2Hours: Number(abandonedDelays.d2) || 24,
+                  abandonedCartDelay3Hours: Number(abandonedDelays.d3) || 48,
+                },
+                DEFAULT_SITE_SETTINGS
+              );
+              await setDoc(doc(db, 'siteSettings', 'main'), {
+                ...payload,
+                updatedAt: serverTimestamp(),
+              });
+              await onRefreshCatalog();
+              showToast('Abandoned basket reminder schedule saved');
+            } catch (err) {
+              console.error('Save abandoned basket schedule error:', err);
+              showToast(err instanceof Error ? err.message : 'Unable to save schedule');
+            }
           }}
-          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-5 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
+          className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
         >
           <label className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.12em]">
             <input
@@ -914,29 +1557,38 @@ export function AdminMarketingEmailTabs({
                   type="button"
                   disabled={!ac.marketingOptIn}
                   onClick={async () => {
-                    const mail = buildTransactionalEmailPayload({
-                      kind: 'abandoned_basket',
-                      customerName: ac.customerName || 'Valued Client',
-                      baseUrl: window.location.origin,
-                    });
-                    const res = await fetch('/api/emails/transactional', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ to: ac.email, subject: mail.subject, html: mail.html }),
-                    });
-                    const data = (await res.json()) as { sent?: boolean; error?: string; message?: string };
-                    if (!data.sent) {
-                      showToast(data.error || data.message || 'Configure email provider before sending');
-                      return;
+                    try {
+                      const mail = buildTransactionalEmailPayload({
+                        kind: 'abandoned_basket',
+                        customerName: ac.customerName || 'Valued Client',
+                        order: { items: ac.items, subtotal: ac.subtotal, total: ac.subtotal, currency: 'GBP' },
+                        storeName: brandName,
+                        supportEmail,
+                        socialLinks,
+                        baseUrl: window.location.origin,
+                      });
+                      const res = await fetch('/api/emails/transactional', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ to: ac.email, subject: mail.subject, html: mail.html }),
+                      });
+                      const data = (await res.json()) as { sent?: boolean; error?: string; message?: string };
+                      if (!data.sent) {
+                        showToast(data.error || data.message || 'Configure email provider before sending');
+                        return;
+                      }
+                      await updateDoc(doc(db, 'abandonedCarts', ac.id), {
+                        status: 'reminded',
+                        reminderStage: (ac.reminderStage || 0) + 1,
+                        lastRemindedAt: new Date().toISOString(),
+                        updatedAt: serverTimestamp(),
+                      });
+                      await onReloadAdmin();
+                      showToast(`Reminder sent to ${ac.email}`);
+                    } catch (err) {
+                      console.error('Send abandoned basket reminder error:', err);
+                      showToast('Unable to dispatch reminder');
                     }
-                    await updateDoc(doc(db, 'abandonedCarts', ac.id), {
-                      status: 'reminded',
-                      reminderStage: (ac.reminderStage || 0) + 1,
-                      lastRemindedAt: new Date().toISOString(),
-                      updatedAt: serverTimestamp(),
-                    });
-                    await onReloadAdmin();
-                    showToast(`Reminder sent to ${ac.email}`);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-neutral-950 dark:border-white text-xs uppercase tracking-[0.12em] disabled:opacity-40"
                 >

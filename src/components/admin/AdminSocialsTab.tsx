@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from 'lucide-react';
-import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../../firebase';
-import { DEFAULT_SOCIAL_LINKS } from '../../data/catalogSeed';
+import { ADMIN_EMAIL, db } from '../../firebase';
+import { DEFAULT_SITE_SETTINGS, DEFAULT_SOCIAL_LINKS } from '../../data/catalogSeed';
 import type { SiteSettings, SocialLink, SocialPlatform } from '../../types/store';
+import { buildFirestoreSiteSettingsPayload } from '../../utils/commerce';
 import { logAdminAction } from './AdminShared';
 
 const PLATFORM_OPTIONS: Array<{ id: SocialPlatform; label: string; sampleUrl: string }> = [
@@ -80,9 +81,13 @@ export function AdminSocialsTab({
         enabled: item.enabled,
         displayOrder: idx + 1,
       }));
+      const payload = buildFirestoreSiteSettingsPayload(
+        siteSettings,
+        { socialLinks: normalized },
+        DEFAULT_SITE_SETTINGS
+      );
       await setDoc(doc(db, 'siteSettings', 'main'), {
-        ...siteSettings,
-        socialLinks: normalized,
+        ...payload,
         updatedAt: serverTimestamp(),
       });
       await logAdminAction({
@@ -96,7 +101,8 @@ export function AdminSocialsTab({
       await onRefreshCatalog();
       showToast('Social media channels saved');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'siteSettings/main');
+      console.error('Failed to save social links:', err);
+      showToast('Could not save social media channels');
     } finally {
       setSaving(false);
     }
@@ -192,7 +198,7 @@ export function AdminSocialsTab({
           type="button"
           disabled={saving}
           onClick={() => void persistLinks(DEFAULT_SOCIAL_LINKS, 'Restored default social channels')}
-          className="px-4 py-2 border border-neutral-300 dark:border-neutral-700 text-xs uppercase tracking-[0.14em] hover:border-neutral-950 dark:hover:border-white disabled:opacity-50"
+          className="px-4 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs uppercase tracking-[0.14em] hover:border-neutral-950 dark:hover:border-white disabled:opacity-50 transition-colors"
         >
           Restore Recommended 8 Channels
         </button>
@@ -201,7 +207,7 @@ export function AdminSocialsTab({
       {/* Add / Edit Social Link Form */}
       <form
         onSubmit={handleSubmitLink}
-        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-6 space-y-4"
+        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4 shadow-xs"
       >
         <div className="flex items-center justify-between">
           <h3 className="font-editorial text-xl">
@@ -245,7 +251,7 @@ export function AdminSocialsTab({
                   url: draft.id ? draft.url : found?.sampleUrl || draft.url,
                 });
               }}
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             >
               {PLATFORM_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -267,7 +273,7 @@ export function AdminSocialsTab({
               value={draft.label}
               onChange={(e) => setDraft({ ...draft, label: e.target.value })}
               placeholder="Instagram"
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             />
           </div>
 
@@ -282,7 +288,7 @@ export function AdminSocialsTab({
               value={draft.handle}
               onChange={(e) => setDraft({ ...draft, handle: e.target.value })}
               placeholder="@wealvano"
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs"
             />
           </div>
 
@@ -297,7 +303,7 @@ export function AdminSocialsTab({
               value={draft.url}
               onChange={(e) => setDraft({ ...draft, url: e.target.value })}
               placeholder="https://instagram.com/wealvano"
-              className="w-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
+              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-3 py-2 text-xs font-mono"
             />
           </div>
         </div>
@@ -315,7 +321,7 @@ export function AdminSocialsTab({
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-6 py-2.5 bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 text-xs tracking-[0.16em] uppercase disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs tracking-[0.16em] uppercase font-medium disabled:opacity-50 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{saving ? 'Saving...' : draft.id ? 'Update Channel' : 'Add Social Channel'}</span>
@@ -324,7 +330,7 @@ export function AdminSocialsTab({
       </form>
 
       {/* Channel List */}
-      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800">
+      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden shadow-xs">
         {links.length === 0 ? (
           <p className="p-6 text-sm text-neutral-500">
             No social channels configured yet. Add one above or restore the default 8 channels.
@@ -337,13 +343,13 @@ export function AdminSocialsTab({
             >
               <div className="space-y-0.5 min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="font-mono text-[10px] uppercase px-2 py-0.5 border border-neutral-200 dark:border-neutral-700">
+                  <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60">
                     #{idx + 1} · {item.platform}
                   </span>
                   <span className="font-medium text-sm">{item.label}</span>
                   {item.handle && <span className="text-neutral-500">{item.handle}</span>}
                   <span
-                    className={`text-[10px] uppercase tracking-[0.12em] ${
+                    className={`text-[10px] uppercase tracking-[0.12em] font-medium ${
                       item.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
                     }`}
                   >
@@ -367,7 +373,7 @@ export function AdminSocialsTab({
                   disabled={saving || idx === 0}
                   onClick={() => void moveItem(idx, -1)}
                   aria-label={`Move ${item.label} up`}
-                  className="p-1.5 border border-neutral-200 dark:border-neutral-700 disabled:opacity-30"
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30 transition-colors"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
@@ -376,7 +382,7 @@ export function AdminSocialsTab({
                   disabled={saving || idx === links.length - 1}
                   onClick={() => void moveItem(idx, 1)}
                   aria-label={`Move ${item.label} down`}
-                  className="p-1.5 border border-neutral-200 dark:border-neutral-700 disabled:opacity-30"
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30 transition-colors"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
@@ -392,7 +398,7 @@ export function AdminSocialsTab({
                       enabled: item.enabled,
                     })
                   }
-                  className="px-3 py-1.5 border border-neutral-200 dark:border-neutral-700 uppercase tracking-[0.12em]"
+                  className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 uppercase tracking-[0.12em] transition-colors"
                 >
                   Edit
                 </button>
@@ -400,7 +406,7 @@ export function AdminSocialsTab({
                   type="button"
                   disabled={saving}
                   onClick={() => void toggleItem(item.id)}
-                  className="px-3 py-1.5 border border-neutral-200 dark:border-neutral-700 uppercase tracking-[0.12em]"
+                  className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 uppercase tracking-[0.12em] transition-colors"
                 >
                   {item.enabled ? 'Hide' : 'Show'}
                 </button>
@@ -409,7 +415,7 @@ export function AdminSocialsTab({
                   disabled={saving}
                   onClick={() => void deleteItem(item.id)}
                   aria-label={`Delete ${item.label}`}
-                  className="p-1.5 text-red-600 dark:text-red-400 border border-neutral-200 dark:border-neutral-700"
+                  className="p-1.5 rounded-lg text-red-600 dark:text-red-400 border border-neutral-200 dark:border-neutral-700 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

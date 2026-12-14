@@ -33,6 +33,7 @@ export function AccountPage() {
     navigate,
     showToast,
     activeStoreName,
+    siteSettings,
     getProductRegionPricing,
     formatStoreAmount,
   } = useStore();
@@ -193,6 +194,10 @@ export function AccountPage() {
         customerName: returnModalOrder.customerName,
         order: returnModalOrder,
         storeName: activeStoreName,
+        supportEmail: siteSettings.storeSupportEmail,
+        taxLabel: siteSettings.taxLabel,
+        socialLinks: siteSettings.socialLinks,
+        baseUrl: window.location.origin,
         extraNote: `Reason: ${returnReason.trim()}`,
       });
       void fetch('/api/emails/transactional', {
